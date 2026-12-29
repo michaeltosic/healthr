@@ -23,7 +23,14 @@ final class HealthrTests: XCTestCase {
         let entry = Entry(id: UUID(), areaID: garden.id, time: Date(timeIntervalSince1970: 1_800_000_000), kind: "plant", values: ["height": 12], words: "Seedling", photos: [], makerID: UUID(), earlierVersionID: nil)
         var store = LocalStore()
         store.update { $0.areas.append(garden); $0.entries.append(entry) }
-        let decoded = try JSONDecoder().decode(LocalStore.self, from: JSONEncoder().encode(store))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock {
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+        }
+        try store.save(to: url)
+        let decoded = try LocalStore.load(from: url)
         XCTAssertEqual(decoded.snapshot.areas, [garden])
         XCTAssertEqual(decoded.snapshot.entries, [entry])
     }
