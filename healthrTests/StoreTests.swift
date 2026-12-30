@@ -36,10 +36,10 @@ final class StoreTests: XCTestCase {
         try diary.save(to: support.appendingPathComponent("diary.json"))
 
         var readable = false
-        let meals = Meals(support: support) {
+        let meals = Meals(support: support, saved: {
             guard readable else { throw CocoaError(.fileReadNoPermission) }
             return (URL(string: "made-up://host")!, "made-up")
-        }
+        }, savedStore: { nil })
         XCTAssertEqual(meals.queue?.readings.map(\.words), ["Two eggs"])
         XCTAssertEqual(meals.store?.snapshot.entries, diary.snapshot.entries)
         XCTAssertTrue(meals.connected)
@@ -59,7 +59,7 @@ final class StoreTests: XCTestCase {
     // An undone or removed meal keeps its photo only while undo can bring the meal back.
     func testThePhotoOfARemovedMealGoesOnceUndoIsOver() throws {
         let support = folder()
-        let meals = Meals(support: support) { nil }
+        let meals = Meals(support: support, saved: { nil }, savedStore: { nil })
         let queue = try XCTUnwrap(meals.queue)
         func logPhoto() throws -> UUID {
             let id = try queue.add(photo: try samplePhoto)

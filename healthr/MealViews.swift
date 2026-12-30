@@ -247,7 +247,7 @@ struct MealCard: View {
         } else if let reading = session.reading {
             Text(reading.eaten, format: .dateTime.weekday().hour().minute())
                 .font(.caption).foregroundStyle(.secondary)
-            Text(meals.connected ? "Not counted until you log it" : "Made-up host · not counted until you log it")
+            Text(meals.demo ? "Made-up host · not counted until you log it" : "Not counted until you log it")
                 .font(.caption).foregroundStyle(.secondary)
         }
         sentence(plate)
@@ -339,7 +339,7 @@ struct MealCard: View {
 
     private var photo: URL? {
         if let reading = session.reading { return reading.isPhoto ? meals.queue?.photo(reading) : nil }
-        return session.entry?.photos.last.map(meals.photo)
+        return session.entry.flatMap(meals.storedPhoto)
     }
 
     @ViewBuilder private func sentence(_ plate: Plate?) -> some View {
@@ -489,7 +489,7 @@ struct MealCard: View {
     @ViewBuilder private func actions(_ plate: Plate?) -> some View {
         if let entry = session.entry, let plate, !plate.items.isEmpty {
             Button("Log this again") { session.logAgain() }.frame(minHeight: 44)
-            if !entry.photos.isEmpty {
+            if meals.storedPhoto(entry) != nil {
                 Button("Read the photo again") {
                     session.save()
                     if let id = meals.readAgain(entry) { opened(.draft(id)) }
@@ -655,7 +655,7 @@ struct DiaryList: View {
     var body: some View {
         let entries = (meals.store?.snapshot.entries ?? []).filter { $0.kind == "meal" }.sorted { $0.time > $1.time }
         let days = Dictionary(grouping: entries) { Calendar.current.startOfDay(for: $0.time) }
-        if !meals.connected { Text("This diary contains invented data.").font(.caption).foregroundStyle(.secondary) }
+        if meals.demo { Text("This diary contains invented data.").font(.caption).foregroundStyle(.secondary) }
         if entries.isEmpty { Text("No meals yet.").foregroundStyle(.secondary) }
         ForEach(days.keys.sorted(by: >), id: \.self) { day in
             let meals = days[day] ?? []
@@ -677,7 +677,7 @@ struct DiaryList: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         return Button { open(entry.id) } label: {
             layout {
-                if let photo = entry.photos.last { Thumbnail(url: meals.photo(photo)) }
+                if let photo = meals.storedPhoto(entry) { Thumbnail(url: photo) }
                 VStack(alignment: .leading) {
                     Text(entry.meal?.last?.plate.title ?? entry.words).lineLimit(2).multilineTextAlignment(.leading)
                     Text(entry.time, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)

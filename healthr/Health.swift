@@ -207,8 +207,9 @@ func deliver(_ days: [DayUpload], countsFrom: String?, to store: HomeStore) asyn
 }
 
 /// The last 28 full days and today, holding only what the person allowed. Never from the demo, and never
-/// after a failed read, since a day replaces the one the store holds.
-func uploads(_ figures: Figures, allowed: Set<String>, days: Int = 28) -> [DayUpload] {
+/// after a failed read, since a day replaces the one the store holds. `clearing` keeps the days that hold
+/// nothing, so that the store drops the total of a meal that was the day's only one and is now removed.
+func uploads(_ figures: Figures, allowed: Set<String>, days: Int = 28, clearing: Bool = false) -> [DayUpload] {
     guard figures.complete, !figures.demo, !allowed.isEmpty else { return [] }
     var figures = figures
     if !figures.real { figures.snapshot.entries = [] }
@@ -223,7 +224,7 @@ func uploads(_ figures: Figures, allowed: Set<String>, days: Int = 28) -> [DayUp
             let found = figures.health.workouts.filter { dayKey($0.start, calendar: calendar) == day }
             if !found.isEmpty { upload.workouts = found }
         }
-        return upload.values.isEmpty && upload.workouts == nil ? nil : upload
+        return upload.values.isEmpty && upload.workouts == nil && !clearing ? nil : upload
     }
 }
 
@@ -280,8 +281,9 @@ final class Health {
     private(set) var countsFrom = UserDefaults.standard.string(forKey: "healthCountsFrom")
     /// The diary as the app holds it, and whether it is the person's own. Nil when it cannot be read.
     var diary: (@MainActor () -> (snapshot: Snapshot, real: Bool)?)?
-    /// Nil until a home store exists, so nothing leaves the device.
-    var store: HomeStore?
+    var home: (@MainActor () -> HomeStore?)?
+    /// Nil until a home store is connected, so nothing leaves the device.
+    var store: HomeStore? { home?() }
 
     private init() {
         reads = Set((UserDefaults.standard.stringArray(forKey: "healthReads") ?? []).compactMap(HealthKind.init(rawValue:)))
@@ -311,7 +313,7 @@ final class Health {
         let from = real ? countsFrom : nil
         let figures = Figures(health: days, reads: reads, snapshot: snapshot, complete: readAll, real: real, countsFrom: from)
         do {
-            try await deliver(uploads(figures, allowed: sends), countsFrom: from, to: store)
+            try await deliver(uploads(figures, allowed: sends, clearing: true), countsFrom: from, to: store)
         } catch {
             problem = "The home store could not be reached. The numbers are sent again later."
         }

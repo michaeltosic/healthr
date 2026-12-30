@@ -2,47 +2,52 @@ import SwiftUI
 import PhotosUI
 import Security
 
-/// The only place the key is kept. This-device-only keeps it out of backups and iCloud.
-enum HermesKeychain {
-    private struct Connection: Codable {
-        var address: URL
-        var key: String
+/// The only place a key is kept. This-device-only keeps it out of backups and iCloud.
+struct KeychainItem<Value: Codable> {
+    let service: String
+    private var item: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+         kSecAttrAccount as String: "connection"]
     }
-    private static let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                              kSecAttrService as String: "org.healthr.hermes",
-                                              kSecAttrAccount as String: "connection"]
 
-    static func load() throws -> (address: URL, key: String)? {
+    func load() throws -> Value? {
         var query = item
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw failure(status) }
-        let connection = try JSONDecoder().decode(Connection.self, from: data)
-        return (connection.address, connection.key)
+        return try JSONDecoder().decode(Value.self, from: data)
     }
 
-    static func save(address: URL, key: String) throws {
+    func save(_ value: Value) throws {
         try delete()
         var query = item
-        query[kSecValueData as String] = try JSONEncoder().encode(Connection(address: address, key: key))
+        query[kSecValueData as String] = try JSONEncoder().encode(value)
         query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else { throw failure(status) }
     }
 
-    static func delete() throws {
+    func delete() throws {
         let status = SecItemDelete(item as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw failure(status) }
     }
 
-    private static func failure(_ status: OSStatus) -> NSError {
+    private func failure(_ status: OSStatus) -> NSError {
         NSError(domain: NSOSStatusErrorDomain, code: Int(status))
     }
 }
 
-/// The connection to the person's Hermes, or demo mode with a made-up host when there is none.
+struct HermesConnection: Codable {
+    var address: URL
+    var key: String
+}
+
+let hermesKeychain = KeychainItem<HermesConnection>(service: "org.healthr.hermes")
+let storeKeychain = KeychainItem<StoreLink>(service: "org.healthr.store")
+
+/// The connections to the person's Hermes and home store, or demo mode with a made-up host when there is neither.
 /// Each has its own queue, so a real photo can never receive an invented answer.
 /// A saved connection whose key cannot be read is still the person's own, never the demo.
 @MainActor @Observable
@@ -58,6 +63,14 @@ final class Meals {
     private var queues: [Bool: ReadingQueue] = [:]
     var problem: String?
     var connected: Bool { reader != nil || locked }
+    /// Neither a Hermes nor a store: everything shown is invented and nothing of it leaves the device.
+    var demo: Bool { !connected && link == nil && !storeLocked }
+    /// The home store that keeps a second copy of the diary.
+    private(set) var link: StoreLink?
+    private(set) var storeLocked = false
+    private(set) var lastCopied: Date?
+    var storeProblem: String?
+    private var syncPass: Task<Void, Never>?
     /// A connection is saved but its key cannot be read, so only Hermes waits.
     private(set) var locked = false
     static let lockedProblem = "The saved Hermes key cannot be read right now. Meals wait until it can."
@@ -79,6 +92,8 @@ final class Meals {
     private let support: URL
     private let chatBook: ChatBook
     private let saved: () throws -> (address: URL, key: String)?
+    private let savedStore: () throws -> StoreLink?
+    private let client: StoreClient
 
     static var sample: Data {
         get throws {
@@ -96,11 +111,16 @@ final class Meals {
 
     /// Tests give their own folder and saved connection.
     init(support: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
-         saved: @escaping () throws -> (address: URL, key: String)? = HermesKeychain.load) {
+         saved: @escaping () throws -> (address: URL, key: String)? = { try hermesKeychain.load().map { ($0.address, $0.key) } },
+         savedStore: @escaping () throws -> StoreLink? = storeKeychain.load,
+         client: StoreClient = StoreClient()) {
         self.support = support
         self.saved = saved
+        self.savedStore = savedStore
+        self.client = client
         chatBook = ChatBook(file: support.appendingPathComponent("chats.json"))
         loadKey()
+        loadStoreKey()
         if locked { problem = Self.lockedProblem }
         do { try openQueue() } catch { problem = error.localizedDescription }
     }
@@ -116,14 +136,14 @@ final class Meals {
 
     private func openQueue() throws {
         queue = nil
-        let next = try queues[connected] ?? ReadingQueue(folder: support.appendingPathComponent(connected ? "readings" : "demo-readings"))
-        queues[connected] = next
+        let next = try queues[demo] ?? ReadingQueue(folder: support.appendingPathComponent(demo ? "demo-readings" : "readings"))
+        queues[demo] = next
         queue = next
         try openDiary()
     }
 
-    private var diaryFile: URL { support.appendingPathComponent(connected ? "diary.json" : "demo.json") }
-    private var photos: URL { support.appendingPathComponent(connected ? "photos" : "demo-photos") }
+    private var diaryFile: URL { support.appendingPathComponent(demo ? "demo.json" : "diary.json") }
+    private var photos: URL { support.appendingPathComponent(demo ? "demo-photos" : "photos") }
 
     private func openDiary() throws {
         store = nil
@@ -139,7 +159,7 @@ final class Meals {
             tidy()
         } else {
             store = LocalStore()
-            if !connected, let table { save { $0.addDemoMeals(table: table, areaID: Self.food, makerID: Self.person) } }
+            if demo, let table { save { $0.addDemoMeals(table: table, areaID: Self.food, makerID: Self.person) } }
         }
         Task {
             do { known = try await products.kept() } catch { problem = error.localizedDescription }
@@ -162,6 +182,8 @@ final class Meals {
             return false
         }
         removeUnusedPhotos()
+        // A pass under way picks the change up itself.
+        if link != nil && syncPass == nil { Task { await sync() } }
         return true
     }
 
@@ -228,7 +250,7 @@ final class Meals {
         let kept = Set(diary.entries.flatMap(\.photos)).filter { FileManager.default.fileExists(atPath: photo($0).path) }
         do {
             let encoder = JSONEncoder()
-            try encoder.encode(DiaryHeader(own: connected, photos: Array(kept), diary: diary)).write(to: file, options: .atomic)
+            try encoder.encode(DiaryHeader(own: !demo, photos: Array(kept), diary: diary)).write(to: file, options: .atomic)
             let handle = try FileHandle(forWritingTo: file)
             defer { try? handle.close() }
             try handle.seekToEnd()
@@ -258,7 +280,7 @@ final class Meals {
             guard let first = lines.first, let header = try? decoder.decode(DiaryHeader.self, from: first),
                   header.healthr == 1 else { throw DiaryFileError.unreadable }
             // The demo's invented meals and the person's own must never end up in one diary.
-            guard header.own == connected else { throw header.own ? DiaryFileError.needsHermes : .demo }
+            guard header.own == !demo else { throw header.own ? DiaryFileError.needsHermes : .demo }
             var missing = Set(header.photos)
             for line in lines.dropFirst() {
                 try autoreleasepool {
@@ -288,6 +310,11 @@ final class Meals {
 
     func undoImport() {
         if canUndoImport, save({ $0.undo() }) { importStep = nil }
+    }
+
+    /// Nil for a meal restored from the store, which keeps no photo.
+    func storedPhoto(_ entry: Entry) -> URL? {
+        entry.photos.last.map(photo).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
     }
 
     /// The photo and the diary are written before the draft goes, so a failure loses neither.
@@ -349,7 +376,11 @@ final class Meals {
             problem = Self.lockedProblem
             return nil
         }
-        do { return try await (reader ?? demoHost.reader(language: language)).read(.words(words)) }
+        guard let reader = currentReader else {
+            problem = "Connect your Hermes to read words."
+            return nil
+        }
+        do { return try await reader.read(.words(words)) }
         catch {
             problem = error.localizedDescription
             return nil
@@ -385,7 +416,7 @@ final class Meals {
             let next = HermesReader(address: try hermesURL(address), key: key.trimmingCharacters(in: .whitespacesAndNewlines),
                                     language: language, chats: chatBook)
             try await next.checkSight(sample: Self.sample)
-            try HermesKeychain.save(address: next.address, key: next.key)
+            try hermesKeychain.save(HermesConnection(address: next.address, key: next.key))
             pass?.cancel()
             reader = next
             locked = false
@@ -399,7 +430,7 @@ final class Meals {
 
     func disconnect() {
         do {
-            try HermesKeychain.delete()
+            try hermesKeychain.delete()
             // Nothing more goes to a Hermes the person has left.
             pass?.cancel()
             reader = nil
@@ -422,13 +453,14 @@ final class Meals {
                 }
             }
         }
-        guard !locked, let queue else { return }
+        // Without a Hermes, the person's own meals wait; only the demo has a made-up host.
+        guard !locked, let queue, let current = currentReader else { return }
         let reader = reader
         let task = Task {
             // The sample check's chat is in use while connecting.
             if !connecting { await reader?.deleteLeftoverChats() }
             do {
-                try await queue.readWaiting(with: reader ?? demoHost.reader(language: language))
+                try await queue.readWaiting(with: current)
                 // Matching the table is slow enough that it is done once, not on every redraw.
                 for reading in queue.readings where reading.plate == nil {
                     if let plate = plate(reading) { try queue.keep(plate, for: reading.id) }
@@ -438,6 +470,93 @@ final class Meals {
         pass = task
         await task.value
         pass = nil
+    }
+
+    /// The made-up host answers the demo only, never a person's own meal.
+    private var currentReader: HermesReader? { reader ?? (demo ? demoHost.reader(language: language) : nil) }
+
+    private func loadStoreKey() {
+        do {
+            link = try savedStore()
+            storeLocked = false
+        } catch { storeLocked = true }
+    }
+
+    /// Uses up the link's code. The phone's diary and the store's are then merged.
+    func pair(_ pairing: PairLink, name: String) async {
+        storeProblem = nil
+        do {
+            let next = try await client.pair(pairing, name: name)
+            try storeKeychain.save(next)
+            try adopt(next)
+        } catch {
+            storeProblem = error.localizedDescription
+            return
+        }
+        await sync()
+    }
+
+    /// Takes up a new connection. Tests call it in place of `pair`, which needs the Keychain.
+    func adopt(_ next: StoreLink) throws {
+        link = next
+        storeLocked = false
+        lastCopied = nil
+        try openQueue()
+        save { $0.synced?.read = false }
+    }
+
+    /// Keeps the diary on the phone and what the store already has.
+    func disconnectStore() {
+        do {
+            try storeKeychain.delete()
+            link = nil
+            storeLocked = false
+            storeProblem = nil
+            try openQueue()
+        } catch { storeProblem = error.localizedDescription }
+    }
+
+    /// Sends what waits, after taking in the store's records when this phone has just connected.
+    func sync() async {
+        if let syncPass { return await syncPass.value }
+        if storeLocked {
+            loadStoreKey()
+            if !storeLocked {
+                do { try openQueue() } catch { problem = error.localizedDescription }
+            }
+        }
+        guard let link, store != nil else { return }
+        let task = Task {
+            do {
+                try await copy(to: link)
+                if self.link == link { (lastCopied, storeProblem) = (Date(), nil) }
+            } catch {
+                if self.link == link { storeProblem = error.localizedDescription }
+            }
+            syncPass = nil
+        }
+        syncPass = task
+        await task.value
+    }
+
+    /// Each answer is checked against the connection, which the person may have changed meanwhile.
+    private func copy(to link: StoreLink) async throws {
+        if store?.synced?.read != true || store?.synced?.store != link.store {
+            let records = try await client.records(link)
+            guard self.link == link else { return }
+            guard var merged = store else { return }
+            try merged.restore(records, from: link.store)
+            guard save({ $0 = merged }) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        // Each version goes once a pass, so a record that never counts as sent cannot keep the loop alive.
+        var tried: Set<String> = []
+        while self.link == link, let waiting = try store?.waiting() {
+            let batch = Array(waiting.filter { !tried.contains($0.key + ($0.hash ?? "")) }.prefix(200))
+            if batch.isEmpty { return }
+            tried.formUnion(batch.map { $0.key + ($0.hash ?? "") })
+            try await client.write(batch, to: link)
+            guard self.link == link, save({ $0.sent(batch) }) else { return }
+        }
     }
 
     /// Nil leaves the words in the field, so that nothing typed is lost.
@@ -491,6 +610,28 @@ enum DiaryFileError: LocalizedError {
 
 // The views use iPhone controls; `Meals` above also builds on macOS, where its tests run.
 #if os(iOS)
+struct StoreSetup: View {
+    let meals: Meals
+
+    var body: some View {
+        Text("Your store").font(.title2)
+        if let link = meals.link {
+            Text("A copy of your diary is kept at \(link.address.host() ?? link.address.absoluteString).")
+            if let time = meals.lastCopied {
+                Text("Last copied \(time.formatted(date: .omitted, time: .shortened)).").foregroundStyle(.secondary)
+            }
+            Button("Disconnect", role: .destructive) { meals.disconnectStore() }.frame(minHeight: 44)
+        } else if meals.storeLocked {
+            Text("The saved store key cannot be read right now.")
+        } else {
+            Text("A home store keeps a second copy of your diary and gives it back to a new phone.")
+            Text("To connect, open the link your store prints.").foregroundStyle(.secondary)
+        }
+        Text("Photos stay on this phone.").foregroundStyle(.secondary)
+        if let problem = meals.storeProblem { Text(problem) }
+    }
+}
+
 struct HermesSetup: View {
     let meals: Meals
     @Binding var address: String

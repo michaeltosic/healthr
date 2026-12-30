@@ -1,7 +1,7 @@
 import Foundation
 
 enum DemoCard: String {
-    case camera, meal, answer, number, blocks, profile, chats, diary, hermes, goal, health, about
+    case camera, meal, answer, number, blocks, profile, chats, diary, hermes, goal, health, about, store
 }
 
 struct DemoFlow {

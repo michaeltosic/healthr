@@ -10,8 +10,10 @@ struct HealthrApp: App {
         Health.shared.diary = {
             // Locked, the diary and the Hermes key cannot be read, and Meals must not start up without them.
             guard UIApplication.shared.isProtectedDataAvailable, let snapshot = Meals.shared.store?.snapshot else { return nil }
-            return (snapshot, Meals.shared.connected)
+            return (snapshot, !Meals.shared.demo)
         }
+        // Asked at each send, after `diary` has found the device unlocked.
+        Health.shared.home = { Meals.shared.link.map { StoreDays(link: $0) } }
         Health.shared.observe()
     }
 
@@ -39,6 +41,7 @@ struct HomeFrame: View {
     @State private var goalDraft = GoalDraft()
     @State private var goalAnswers = 0
     @State private var storageError: String?
+    @State private var pairing: PairLink?
     @State private var meals = Meals.shared
     @State private var hermesAddress = ""
     @State private var hermesKey = ""
@@ -89,6 +92,16 @@ struct HomeFrame: View {
             .toggleStyle(SwitchToggleStyle(tint: .green))
             .remindsBeforeMeals(meals)
             #if DEBUG
+            // Connects as the Connect button does, for checks that cannot tap.
+            .onAppear {
+                let arguments = ProcessInfo.processInfo.arguments
+                if let index = arguments.firstIndex(of: "-store-link"), arguments.indices.contains(index + 1),
+                   let url = URL(string: arguments[index + 1]), let link = try? PairLink(url) {
+                    connect(store: link)
+                }
+            }
+            #endif
+            #if DEBUG
             // Opens what a typed sentence opens, for checks that cannot type.
             .onAppear {
                 #if targetEnvironment(simulator)
@@ -108,6 +121,19 @@ struct HomeFrame: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { speech.end(); meal.save() }
             }
+            // The store's link. Any page or app can open one, so nothing is sent before the person agrees.
+            .onOpenURL { url in
+                do { pairing = try PairLink(url) } catch { storageError = error.localizedDescription }
+            }
+            .alert("Connect to this store?", isPresented: Binding(
+                get: { pairing != nil },
+                set: { if !$0 { pairing = nil } }
+            ), presenting: pairing) { link in
+                Button("Connect") { connect(store: link) }
+                Button("Cancel", role: .cancel) {}
+            } message: { link in
+                Text("\(meals.link == nil ? "" : "This replaces your present store. ")Your diary, without photos, is copied to \(link.address.host() ?? link.address.absoluteString), and what that store holds is added here.")
+            }
             // The Action button's shortcut.
             .onChange(of: GrabRequest.shared.pending, initial: true) { _, pending in
                 guard pending else { return }
@@ -121,6 +147,7 @@ struct HomeFrame: View {
                     await health.sync()
                 }
                 while scenePhase == .active && !Task.isCancelled {
+                    await meals.sync()
                     await meals.readWaiting()
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }
@@ -168,7 +195,7 @@ struct HomeFrame: View {
     private var homeScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if !meals.connected {
+                if meals.demo {
                     Text(health.reads.isEmpty ? "DEMO · INVENTED DATA" : "DEMO MEALS · INVENTED").font(.caption).foregroundStyle(.secondary)
                 }
                 Text(daySentence(goal: todaysGoal, eaten: eatenToday)).font(.system(size: headlineSize, weight: .light))
@@ -311,7 +338,7 @@ struct HomeFrame: View {
     private var eatenToday: Macros { figures.food(on: Date()) ?? Macros() }
     private var figures: Figures {
         Figures(health: health.days, reads: health.reads, snapshot: meals.store?.snapshot ?? Snapshot(),
-                real: meals.connected, countsFrom: meals.connected ? health.countsFrom : nil)
+                real: !meals.demo, countsFrom: meals.demo ? nil : health.countsFrom)
     }
 
     private func showNumber(_ metric: Metric, _ face: String) {
@@ -352,7 +379,7 @@ struct HomeFrame: View {
 
     private func grab() {
         guard current == .camera else { return open(.camera) }
-        if !meals.connected { takeSample() }
+        if meals.demo { takeSample() }
         else if Camera.available { camera.capture() }
     }
 
@@ -419,12 +446,14 @@ struct HomeFrame: View {
                 if !meals.save({ $0.update { $0.editHome(edit) } }) { storageError = meals.problem }
             }
         case .health:
-            HealthCard(health: health, connected: meals.connected)
+            HealthCard(health: health, connected: !meals.demo)
         case .profile:
             HStack { face; Text("Pip").font(.system(size: headlineSize, weight: .light)) }
-            Text(meals.connected ? "Meals are read by your Hermes" : "Made-up host · offline demo").foregroundStyle(.secondary)
+            Text(meals.connected ? "Meals are read by your Hermes" : meals.demo ? "Made-up host · offline demo" : "Connect your Hermes to read meals")
+                .foregroundStyle(.secondary)
             Button("Your Hermes") { open(.hermes) }
             Button("Apple Health") { open(.health) }
+            Button("Your store") { open(.store) }
             Button("Chats") { open(.chats) }
             Text("Model, rights, routines and skills")
             Button("Credits and privacy") { open(.about) }
@@ -432,6 +461,8 @@ struct HomeFrame: View {
             AboutCard()
         case .hermes:
             HermesSetup(meals: meals, address: $hermesAddress, key: $hermesKey)
+        case .store:
+            StoreSetup(meals: meals)
         case .chats:
             Text("Your conversations will appear here.").foregroundStyle(.secondary)
         case .diary:
@@ -451,7 +482,7 @@ struct HomeFrame: View {
                 Button("Undo") { meals.save { $0.remove(entry: id) } }.frame(minWidth: 44, minHeight: 44)
             }.padding(.horizontal).background(background, in: Capsule())
         }
-        if !meals.connected {
+        if meals.demo {
             demoPlate
             Text("Demo camera").font(.system(size: headlineSize, weight: .light))
             Text("Take a sample meal to explore. No camera or photo of yours is used.").foregroundStyle(.secondary)
@@ -473,7 +504,7 @@ struct HomeFrame: View {
                 .onDisappear { camera.stop() }
             if camera.denied { Text("Camera access is off. Allow it in Settings, or choose a photo.") }
         }
-        if meals.connected { MealPhotoPicker(meals: meals) { show(.draft($0)) }.frame(minHeight: 44) }
+        if !meals.demo { MealPhotoPicker(meals: meals) { show(.draft($0)) }.frame(minHeight: 44) }
         if let problem = meals.problem { Text(problem) }
         let usual = meals.store?.snapshot.usualMeals ?? []
         if !usual.isEmpty {
@@ -514,7 +545,7 @@ struct HomeFrame: View {
 
     private func actionTitle(_ card: DemoCard) -> String {
         switch card {
-        case .camera: return !meals.connected ? "Take sample" : Camera.available ? "Take photo" : "Done"
+        case .camera: return meals.demo ? "Take sample" : Camera.available ? "Take photo" : "Done"
         case .profile: return "Open chats"
         case .hermes: return meals.connected ? "Done" : "Connect"
         case .goal: return goalDraft.split == nil ? "Done" : "Set this goal"
@@ -523,12 +554,21 @@ struct HomeFrame: View {
     }
     private func action(_ card: DemoCard) {
         switch card {
-        case .camera: if meals.connected && !Camera.available { close() } else { grab() }
+        case .camera: if !meals.demo && !Camera.available { close() } else { grab() }
         case .profile: open(.chats)
         case .goal: setGoal()
         case .hermes:
             if meals.connected { close() } else { connect() }
         default: close()
+        }
+    }
+
+    private func connect(store link: PairLink) {
+        flow.finish()
+        open(.store)
+        Task {
+            await meals.pair(link, name: UIDevice.current.model)
+            await health.sync()
         }
     }
 

@@ -158,6 +158,8 @@ struct LocalStore: Codable {
     private static let undoWindow: TimeInterval = 30 * 24 * 60 * 60
     private(set) var snapshot = Snapshot()
     private(set) var changes: [Change] = []
+    /// Nil until the diary is connected to a home store.
+    var synced: SyncState?
 
     init() {}
 
@@ -171,6 +173,7 @@ struct LocalStore: Codable {
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
         snapshot = try values.decode(Snapshot.self, forKey: .snapshot)
+        synced = try values.decodeIfPresent(SyncState.self, forKey: .synced)
         var after = snapshot
         for saved in try values.decode([Saved].self, forKey: .changes).reversed() {
             guard let undo = saved.undo ?? saved.before.map({ SnapshotPatch(from: after, to: $0) }) else {
@@ -199,6 +202,21 @@ struct LocalStore: Codable {
         assert(undo.apply(to: next) == before)
         changes.append(Change(id: UUID(), time: time, undo: undo))
         snapshot = next
+        noteRemovals(at: time)
+    }
+
+    /// A restore is not a step that undo could take back.
+    mutating func replace(snapshot next: Snapshot, synced state: SyncState) {
+        snapshot = next
+        synced = state
+    }
+
+    private mutating func noteRemovals(at time: Date) {
+        guard var state = synced else { return }
+        let present = snapshot.recordKeys
+        for key in state.sent.keys where !present.contains(key) && state.removed[key] == nil { state.removed[key] = time }
+        state.removed = state.removed.filter { !present.contains($0.key) }
+        synced = state
     }
 
     /// Drops the steps that are too old to be undone.
@@ -213,6 +231,7 @@ struct LocalStore: Codable {
               now.timeIntervalSince(change.time) <= Self.undoWindow else { return false }
         snapshot = change.undo.apply(to: snapshot)
         changes.removeLast()
+        noteRemovals(at: now)
         return true
     }
 

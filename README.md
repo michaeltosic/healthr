@@ -1,6 +1,6 @@
 # healthr
 
-healthr is a SwiftUI app for iPhone and iPad that logs meals, shows your numbers and works offline. Until a Hermes is connected or Apple Health is read it shows a demo with invented numbers, a made-up host and a sample meal. It has no widgets yet.
+healthr is a SwiftUI app for iPhone and iPad that logs meals, shows your numbers and works offline. Until a Hermes or a store is connected, or Apple Health is read, it shows a demo with invented numbers, a made-up host and a sample meal. A [home store](#your-own-store) of your own can keep a second copy of the diary. It has no widgets yet.
 
 To build it and put it on your own iPhone or iPad, follow [Install healthr from your Mac](docs/install.md).
 
@@ -42,7 +42,7 @@ Nothing is read until you switch it on, one kind at a time: food, sleep, steps, 
 
 **This app counts my food** starts off and needs your own diary, so a connected Hermes. Switched on, logged meals are saved to Apple Health from the first day that has no food from another app there, and follow later corrections and removals. A day's food comes from one source and is never a sum: another app's food in Apple Health before that day, your diary from it on. If reading food is refused, healthr cannot see another app's meals, so switch that app's writing off first.
 
-You also choose which numbers may go to a home store; all start off. No home store exists yet, so nothing is sent. A debug build in the simulator launched with `-seed-health` writes invented days into its Apple Health.
+You also choose which numbers may go to [your own store](#your-own-store); all start off. A debug build in the simulator launched with `-seed-health` writes invented days into its Apple Health.
 
 The way meals are saved to Apple Health is adapted from [Health Nutrition](licenses/Health-Nutrition-NOTICE.txt) (Apache-2.0, `licenses/Health-Nutrition-Apache-2.0.txt`), and the syncing from macros (MIT, `licenses/macros-MIT.txt`).
 
@@ -56,9 +56,28 @@ Under the profile, **Your Hermes** takes the address and API key of a running He
 - The model must be able to see pictures; connecting checks this with a sample photo.
 - Each reading uses a chat of its own, deleted afterwards. When Hermes cannot be reached, the photo or sentence waits on the device and is read later.
 
+## Your own store
+
+`store/` holds a small server (FastAPI and SQLite) that keeps a second copy of the diary: meals, goals, cards, blocks and usual amounts. It never gets a photo, holds no model address and calls no other service. Of the health numbers it gets only the ones switched on under Apple Health, one record a day for today and the 28 days before; a day older than that keeps the total it was last sent, even if a meal of that day is removed later.
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r store/requirements.txt
+.venv/bin/python store/healthr_store.py serve
+.venv/bin/python store/healthr_store.py link --url <address your phone reaches it at>
+```
+
+- Open the printed link on the iPhone or iPad and confirm. Its code works once, within 15 minutes.
+- The store listens on its own computer only. For a phone, put HTTPS in front of it, or reach it over Tailscale by the name that ends in `ts.net`.
+- The app sends what changed after each change, and each minute while it is open. Offline changes wait in the diary file.
+- A new phone that opens a link gets the diary back, without photos. A phone that already has meals keeps them, and both sets are merged. Changes made on one phone afterwards do not appear on another.
+- A removed meal can be brought back for 30 days, then its data is deleted from the store's database. Backups you make of that folder are yours to expire.
+- `keys` lists the connected phones and `revoke <number>` switches one off. The data folder is `~/.healthr-store`, or set `--data`.
+
+Keys, one-time codes, the request size guard and undo follow [Katori](licenses/Katori-MIT.txt) by OpenVibes (MIT).
+
 Open `healthr.xcodeproj` with Xcode 27 or later. The app target supports iPhone and iPad on iOS 27. The demo keeps sample entries in the app's local storage. The diary is kept in the app's local storage. Meals waiting to be logged and all meal photos are kept there too, outside iCloud backup and the Photos app. The camera, microphone and speech recognition require the person's permission; audio is used for on-device recognition rather than stored.
 
-Run the model and demo-state tests with `swift test`. Run the same tests on the iPhone simulator with `scripts/test_simulator.sh`. Run the repository screen with `python3 -B scripts/check_content.py` and its tests with `python3 -B -m unittest discover -s scripts`. Review every change for private material as well: pattern matching cannot identify every name, credential, address or health record.
+Run the store's tests with `.venv/bin/pip install -r store/requirements-dev.txt` and then `.venv/bin/python -B -m unittest discover -s store`. Run the model and demo-state tests with `swift test`. Run the same tests on the iPhone simulator with `scripts/test_simulator.sh`. Run the repository screen with `python3 -B scripts/check_content.py` and its tests with `python3 -B -m unittest discover -s scripts`. Review every change for private material as well: pattern matching cannot identify every name, credential, address or health record.
 
 ## Privacy
 
