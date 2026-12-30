@@ -315,7 +315,8 @@ final class Health {
         do {
             try await deliver(uploads(figures, allowed: sends, clearing: true), countsFrom: from, to: store)
         } catch {
-            problem = "The home store could not be reached. The numbers are sent again later."
+            // No alert: the app works offline, the store card says when the store cannot be reached,
+            // and a later send carries the same days.
         }
     }
 
