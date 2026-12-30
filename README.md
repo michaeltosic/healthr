@@ -8,6 +8,7 @@ healthr is a SwiftUI app for iPhone and iPad that logs meals and works offline. 
 - The **Open Grab** shortcut can be put on the iPhone's Action button.
 - A meal waits on Home until you log it, and is not counted before that. On its card you change grams with minus and plus, tap a food for its numbers and similar foods, and turn the dial to say how much you ate. A sentence in the field adds or corrects foods.
 - **Diary** lists logged meals by day. A logged meal opens in the same card, where changes can be undone.
+- A step in the diary can be undone for 30 days. After that the app also deletes the photo of an undone or removed meal, unless another meal uses it.
 
 ## Your goal
 
