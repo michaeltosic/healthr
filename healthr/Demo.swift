@@ -1,7 +1,7 @@
 import Foundation
 
 enum DemoCard: String {
-    case camera, meal, answer, number, blocks, profile, chats, diary, hermes, reading
+    case camera, meal, answer, number, blocks, profile, chats, diary, hermes, reading, goal, logged
 }
 
 struct DemoFlow {
@@ -25,12 +25,37 @@ struct DemoMeal {
         return Int(Double(row.1) * (factors[row.0] ?? 0))
     }
 
+    /// The plate at the dial's amount, in the whole numbers a diary entry keeps.
+    var macros: Macros {
+        let factors = ["Oats": (0.135, 0.59, 0.07), "Berries": (0.01, 0.11, 0.003), "Yogurt": (0.035, 0.047, 0.035)]
+        func total(_ pick: ((Double, Double, Double)) -> Double) -> Int {
+            Int((rows.reduce(0) { $0 + Double($1.1) * pick(factors[$1.0] ?? (0, 0, 0)) } * amount).rounded())
+        }
+        return Macros(kcal: calories, protein: total { $0.0 }, carbs: total { $0.1 }, fat: total { $0.2 })
+    }
+
     mutating func adjust(_ index: Int, direction: Int) {
         guard rows.indices.contains(index) else { return }
         let grams = rows[index].1
         let step = grams <= 50 && !(grams == 50 && direction > 0) ? 5 : 10
         let next = max(0, grams + direction * step)
         if next == 0 { rows.remove(at: index) } else { rows[index].1 = next }
+    }
+}
+
+/// What demo mode starts with: an invented goal, breakfast and insight.
+extension LocalStore {
+    static func demo(area: Area, maker: UUID, now: Date = Date(), calendar: Calendar = .current) -> LocalStore {
+        let breakfast = Entry(id: UUID(), areaID: area.id, time: now, kind: "meal",
+                              values: DemoMeal().macros.values, words: "Breakfast", photos: [],
+                              makerID: maker, earlierVersionID: nil)
+        let goal = Goal(id: UUID(), areaID: area.id,
+                        values: Macros(kcal: 1900, protein: 110, carbs: 240, fat: 55).values, makerID: maker,
+                        from: calendar.date(byAdding: .day, value: -1, to: now) ?? now)
+        let insight = Card(id: UUID(), question: nil,
+                           result: "With 30 g of protein at lunch you reached your goal on 5 of 6 days.",
+                           answer: nil, undoChangeID: nil)
+        return LocalStore(snapshot: Snapshot(areas: [area], entries: [breakfast], cards: [insight], goals: [goal]))
     }
 }
 

@@ -83,6 +83,8 @@ struct LocalStore: Codable {
     private(set) var snapshot = Snapshot()
     private(set) var changes: [Change] = []
 
+    init(snapshot: Snapshot = Snapshot()) { self.snapshot = snapshot }
+
     mutating func update(at time: Date = Date(), _ edit: (inout Snapshot) -> Void) {
         let before = snapshot
         var next = before
