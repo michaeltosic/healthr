@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Reject common private material; a human must still review every change."""
+import hashlib
 import re
 import subprocess
 import sys
@@ -16,9 +17,23 @@ PATTERNS = {
     "health record": re.compile(r'(?i)\b(?:patient[_ -]?id|medical[_ -]?record|date[_ -]?of[_ -]?birth)\s*[:=]\s*["\']?\w'),
 }
 
+# Files whose exact bytes have been manually reviewed and approved.
+# Keys are posix paths relative to the repository root; values are SHA-256 digests.
+REVIEWED = {
+    "healthr/SampleMeal.jpg": "7ed2ea8fdcf97e8d0264580bb785b1893ad14020a30fb21b73739e58f0429454",
+}
+
 
 def findings(text):
     return [label for label, pattern in PATTERNS.items() if pattern.search(text)]
+
+
+def reviewed(path, data):
+    """True only when these exact bytes match the reviewed hash for this path."""
+    expected = REVIEWED.get(Path(path).as_posix())
+    if expected is None:
+        return False
+    return hashlib.sha256(data).hexdigest() == expected
 
 
 def main():
@@ -31,8 +46,15 @@ def main():
         if not path.is_file():
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
+            data = path.read_bytes()
+        except OSError:
+            errors.append(f"{path}: binary or unreadable file requires review")
+            continue
+        if reviewed(path, data):
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
             errors.append(f"{path}: binary or unreadable file requires review")
             continue
         for label in findings(text):

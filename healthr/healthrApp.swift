@@ -20,6 +20,9 @@ struct HomeFrame: View {
     @State private var blink = false
     @State private var store = LocalStore()
     @State private var storageError: String?
+    @State private var meals = Meals.shared
+    @State private var hermesAddress = ""
+    @State private var hermesKey = ""
     @ScaledMetric(relativeTo: .largeTitle) private var headlineSize = 32.0
     @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 54.0
     private let areaID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
@@ -59,6 +62,13 @@ struct HomeFrame: View {
             .onAppear(perform: loadStore)
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { speech.end() }
+            }
+            // Meals that waited for Hermes are read when the app is in front, and again each minute.
+            .task(id: scenePhase) {
+                while scenePhase == .active && !Task.isCancelled {
+                    await meals.readWaiting()
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                }
             }
             .onReceive(speech.$transcript) { value in
                 if !value.isEmpty { words = value }
@@ -174,8 +184,15 @@ struct HomeFrame: View {
     private func open(_ card: DemoCard) { flow.open(card) }
     private func close() { flow.close() }
     private func send() {
-        guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        open(.answer)
+        let sentence = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sentence.isEmpty else { return }
+        speech.end()
+        if meals.add(words: sentence) { words = "" }
+        showReadings()
+    }
+
+    private func showReadings() {
+        if current != .reading { open(.reading) }
     }
 
     private func card(_ card: DemoCard) -> some View {
@@ -214,9 +231,17 @@ struct HomeFrame: View {
     @ViewBuilder private func cardBody(_ card: DemoCard) -> some View {
         switch card {
         case .camera:
-            demoPlate
-            Text("Demo camera").font(.system(size: headlineSize, weight: .light))
-            Text("Take a sample meal to explore the frame. No camera or photo is used.").foregroundStyle(.secondary)
+            if meals.connected {
+                MealPhotoPicker(meals: meals, added: showReadings).font(.title2)
+                Text("Your Hermes lists the foods and grams.").foregroundStyle(.secondary)
+            } else {
+                demoPlate
+                Text("Demo camera").font(.system(size: headlineSize, weight: .light))
+                Text("Take a sample meal to explore the frame. No camera or photo is used.").foregroundStyle(.secondary)
+                Button("Read a sample photo with the made-up host") {
+                    if meals.change({ try $0.add(photo: Meals.sample) }) { showReadings() }
+                }
+            }
         case .meal:
             demoPlate.overlay(alignment: .bottomLeading) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -258,9 +283,15 @@ struct HomeFrame: View {
             Text("Blocks and widgets use the same description.").foregroundStyle(.secondary)
         case .profile:
             HStack { face; Text("Pip").font(.system(size: headlineSize, weight: .light)) }
-            Text("Made-up host · offline demo").foregroundStyle(.secondary)
+            Text(meals.connected ? "Meals are read by your Hermes" : "Made-up host · offline demo").foregroundStyle(.secondary)
+            Button("Your Hermes") { open(.hermes) }
+            Button("Meals to check") { open(.reading) }
             Button("Chats") { open(.chats) }
             Text("Model, rights, routines and skills")
+        case .hermes:
+            HermesSetup(meals: meals, address: $hermesAddress, key: $hermesKey)
+        case .reading:
+            ReadingList(meals: meals)
         case .chats:
             Text("Your conversations will appear here.").foregroundStyle(.secondary)
         case .diary:
@@ -287,17 +318,31 @@ struct HomeFrame: View {
 
     private func actionTitle(_ card: DemoCard) -> String {
         switch card {
-        case .camera: return "Take sample"
+        case .camera: return meals.connected ? "Done" : "Take sample"
         case .profile: return "Open chats"
+        case .hermes: return meals.connected ? "Done" : "Connect"
         default: return "Done"
         }
     }
     private func action(_ card: DemoCard) {
         switch card {
-        case .camera: open(.meal)
+        case .camera:
+            if meals.connected { close() } else { open(.meal) }
         case .profile: open(.chats)
         case .meal: saveMeal()
+        case .hermes:
+            if meals.connected { close() } else { connect() }
         default: close()
+        }
+    }
+
+    private func connect() {
+        guard !meals.connecting else { return }
+        Task {
+            if await meals.connect(address: hermesAddress, key: hermesKey) {
+                hermesKey = ""
+                await meals.readWaiting()
+            }
         }
     }
 
