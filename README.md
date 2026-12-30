@@ -1,6 +1,6 @@
 # healthr
 
-healthr is a SwiftUI app frame for iPhone and iPad that works offline. Until a Hermes is connected it shows a demo with invented numbers, a made-up host and a drawn meal. It does not yet connect to Apple Health, a real camera, food tables or widgets.
+healthr is a SwiftUI app frame for iPhone and iPad that works offline. Until a Hermes is connected it shows a demo with invented numbers, a made-up host and a drawn meal. It does not yet connect to Apple Health, a real camera or widgets. Food tables and barcode lookups are built and tested but no screen uses them yet.
 
 ## Reading meals with your Hermes
 
@@ -16,6 +16,11 @@ Open `healthr.xcodeproj` with Xcode 27 or later. The app target supports iPhone 
 
 Run the model and demo-state tests with `swift test`. Run the same tests on the iPhone simulator with `scripts/test_simulator.sh`. Run the repository screen with `python3 -B scripts/check_content.py` and its tests with `python3 -B -m unittest discover -s scripts`. Review every change for private material as well: pattern matching cannot identify every name, credential, address or health record.
 
-Licensed under the MIT license.
+## Food data
+
+- The bundled table, `healthr/bls.tsv`, comes from the Bundeslebensmittelschlüssel (BLS), version 4.0, by the Max Rubner-Institut (2025), under CC BY 4.0. Foods are matched by their English names. The terms and the changes made are in `licenses/BLS-4.0.txt`. `scripts/make_food_table.py` rebuilds the table from the publisher's data spreadsheet.
+- Barcodes are looked up in Open Food Facts, whose database is under the Open Database License (ODbL). The app reads at most 15 products a minute and keeps the ones it finds for offline use.
+
+The code is licensed under the MIT license; the food data and the sample photo keep their own licenses.
 
 The sample photo `healthr/SampleMeal.jpg` is from Nutrition5k (Thames and others, Google, CVPR 2021), cropped, licensed CC BY 4.0.

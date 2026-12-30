@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17)],
     products: [.library(name: "healthr", targets: ["healthr"])],
     targets: [
-        .target(name: "healthr", path: "healthr", exclude: ["healthrApp.swift", "HermesViews.swift", "Info.plist", "SampleMeal.jpg"]),
+        .target(name: "healthr", path: "healthr", exclude: ["healthrApp.swift", "HermesViews.swift", "Info.plist", "SampleMeal.jpg"], resources: [.copy("bls.tsv")]),
         .testTarget(name: "healthrTests", dependencies: ["healthr"], path: "healthrTests")
     ]
 )

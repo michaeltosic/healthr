@@ -69,6 +69,8 @@ struct Snapshot: Codable, Equatable {
     var cards: [Card] = []
     var goals: [Goal] = []
     var agents: [Agent] = []
+    // Optional so that stores saved before it existed still open.
+    var foodMemory: FoodMemory?
 }
 
 struct Change: Codable, Equatable, Identifiable {
