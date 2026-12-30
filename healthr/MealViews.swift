@@ -256,7 +256,7 @@ struct MealCard: View {
     @ViewBuilder private func header(_ plate: Plate?) -> some View {
         let values = plate?.values ?? [:]
         let calories = HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Counting(value: shown["kcal"] ?? 0).font(.system(size: numberSize, weight: .light))
+            Counting(value: shown["kcal"] ?? 0).font(.system(size: min(numberSize, 80), weight: .light))
             Text("kcal").font(.caption)
         }.dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .accessibilityElement(children: .ignore)
@@ -379,7 +379,7 @@ struct MealCard: View {
 
     private func step(_ icon: String, _ index: Int, _ direction: Int, _ label: String) -> some View {
         Button { session.step(index, direction) } label: {
-            Image(systemName: icon).frame(width: 44, height: 44).background(Color.primary.opacity(0.08), in: Circle())
+            Image(systemName: icon).dynamicTypeSize(...DynamicTypeSize.accessibility1).frame(width: 44, height: 44).background(Color.primary.opacity(0.08), in: Circle())
         }.buttonStyle(.plain).buttonRepeatBehavior(.enabled).accessibilityLabel(label)
     }
 
@@ -594,6 +594,7 @@ private struct Thumbnail: View {
 struct DiaryList: View {
     let meals: Meals
     let open: (UUID) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let entries = (meals.store?.snapshot.entries ?? []).filter { $0.kind == "meal" }.sorted { $0.time > $1.time }
@@ -617,14 +618,14 @@ struct DiaryList: View {
     }
 
     private func row(_ entry: Entry) -> some View {
-        Button { open(entry.id) } label: {
-            HStack {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return Button { open(entry.id) } label: {
+            layout {
                 if let photo = entry.photos.last { Thumbnail(url: meals.photo(photo)) }
                 VStack(alignment: .leading) {
                     Text(entry.meal?.last?.plate.title ?? entry.words).lineLimit(2).multilineTextAlignment(.leading)
                     Text(entry.time, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 Text("\(Int(entry.values["kcal"] ?? 0)) kcal").font(.callout).monospacedDigit()
             }.frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
