@@ -148,7 +148,9 @@ final class FoodTests: XCTestCase {
                         per100g: Nutrients(kcal: 42, protein: 0, carbs: 10.6, fat: 0, sugar: 10.6, fiber: nil))
         XCTAssertEqual(found, cola)
         XCTAssertEqual(wire.requests.first?.url?.host, "world.openfoodfacts.org")
-        XCTAssertEqual(wire.requests.first?.value(forHTTPHeaderField: "User-Agent"), "healthr/1.0")
+        // Open Food Facts asks for a contact; the ask names the public repository, never a person's address.
+        XCTAssertEqual(wire.requests.first?.value(forHTTPHeaderField: "User-Agent"),
+                       "healthr/1.0 (https://github.com/michaeltosic/healthr)")
 
         wire.online = false
         let restarted = lookup(wire, file: file, answer: Self.cola)
