@@ -9,6 +9,8 @@
 	<array>
 		<string>fetch</string>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -25,9 +27,9 @@
 		</dict>
 	</dict>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Show your food, sleep, steps, weight and workouts on Home.</string>
+	<string>healthr shows your food, sleep, steps, weight and workouts on Home, and checks whether another app already counts your food.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Save the meals you confirm.</string>
+	<string>healthr saves the meals you log, with their calories, protein, carbs and fat.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Reach your own Hermes to read meals.</string>
 </dict>

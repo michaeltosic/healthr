@@ -2,6 +2,8 @@
 
 healthr is a SwiftUI app for iPhone and iPad that logs meals, shows your numbers and works offline. Until a Hermes is connected or Apple Health is read it shows a demo with invented numbers, a made-up host and a sample meal. It has no widgets yet.
 
+To build it and put it on your own iPhone or iPad, follow [Install healthr from your Mac](docs/install.md).
+
 ## Logging a meal
 
 - **Grab** opens the camera card. A second tap takes the photo, and holding Grab speaks. The card reads barcodes and lists your usual meals, each logged with one tap and an undo. The demo takes a sample photo instead of using the camera.
@@ -9,6 +11,10 @@ healthr is a SwiftUI app for iPhone and iPad that logs meals, shows your numbers
 - A meal waits on Home until you log it, and is not counted before that. On its card you change grams with minus and plus, tap a food for its numbers and similar foods, and turn the dial to say how much you ate. A sentence in the field adds or corrects foods.
 - **Diary** lists logged meals by day. A logged meal opens in the same card, where changes can be undone.
 - A step in the diary can be undone for 30 days. After that the app also deletes the photo of an undone or removed meal, unless another meal uses it.
+
+## Moving your diary
+
+Under Diary, **Export diary** writes meals, goals, Home’s blocks and meal photos into one file, and **Import diary** reads it into another copy of the app. Importing replaces the diary there and can be undone until the next change. A diary kept with a Hermes goes only into a copy connected to a Hermes, and the demo's invented diary only into a demo. The file is not encrypted. Unlogged drafts, settings and the Hermes key are not in it.
 
 ## Your goal
 
@@ -53,6 +59,10 @@ Under the profile, **Your Hermes** takes the address and API key of a running He
 Open `healthr.xcodeproj` with Xcode 27 or later. The app target supports iPhone and iPad on iOS 27. The demo keeps sample entries in the app's local storage. The diary is kept in the app's local storage. Meals waiting to be logged and all meal photos are kept there too, outside iCloud backup and the Photos app. The camera, microphone and speech recognition require the person's permission; audio is used for on-device recognition rather than stored.
 
 Run the model and demo-state tests with `swift test`. Run the same tests on the iPhone simulator with `scripts/test_simulator.sh`. Run the repository screen with `python3 -B scripts/check_content.py` and its tests with `python3 -B -m unittest discover -s scripts`. Review every change for private material as well: pattern matching cannot identify every name, credential, address or health record.
+
+## Privacy
+
+[PRIVACY.md](PRIVACY.md) says what stays on the device and what leaves it. The app shows it, with the credits below, under the profile’s **Credits and privacy**.
 
 ## Food data
 

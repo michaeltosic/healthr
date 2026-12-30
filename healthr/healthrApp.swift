@@ -425,12 +425,16 @@ struct HomeFrame: View {
             Button("Apple Health") { open(.health) }
             Button("Chats") { open(.chats) }
             Text("Model, rights, routines and skills")
+            Button("Credits and privacy") { open(.about) }
+        case .about:
+            AboutCard()
         case .hermes:
             HermesSetup(meals: meals, address: $hermesAddress, key: $hermesKey)
         case .chats:
             Text("Your conversations will appear here.").foregroundStyle(.secondary)
         case .diary:
             DiaryList(meals: meals) { show(.logged($0)) }
+            DiaryTransfer(meals: meals)
         case .goal:
             GoalCard(goal: meals.store?.snapshot.goal(on: Date()), eaten: eatenToday, draft: $goalDraft,
                      insight: meals.store?.snapshot.cards.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
@@ -501,6 +505,7 @@ struct HomeFrame: View {
         case .number: return shown.title
         case .blocks: return "Edit Home"
         case .health: return "Apple Health"
+        case .about: return "Credits and privacy"
         default: return card.rawValue.capitalized
         }
     }
