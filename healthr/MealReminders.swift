@@ -73,11 +73,11 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// iOS decides when, if at all, this runs.
-    func askForBackgroundRefresh() {
+    func askForBackgroundRefresh() async {
         guard on else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.taskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 4 * 3600)
-        do { try BGTaskScheduler.shared.submit(request) }
+        do { try await BGTaskScheduler.shared.submitTaskRequest(request) }
         catch { Logger().error("No background refresh: \(error)") }
     }
 
@@ -109,7 +109,7 @@ private struct ReminderSchedule: ViewModifier {
     func body(content: Content) -> some View {
         content.task(id: Cause(diary: meals.store?.snapshot, on: on, phase: phase)) {
             await Reminders.shared.refresh()
-            if phase == .background { Reminders.shared.askForBackgroundRefresh() }
+            if phase == .background { await Reminders.shared.askForBackgroundRefresh() }
         }
     }
 }
