@@ -12,8 +12,8 @@ extension Snapshot {
             .map { (day: calendar.startOfDay(for: $0.time), minute: minuteOfDay($0.time, calendar)) }
             .sorted { $0.minute < $1.minute }
         let days = Set(meals.map(\.day)).count
-        // Three meals until there are three days to learn from.
-        let starting = [8 * 60, 12 * 60 + 30, 19 * 60]
+        // Breakfast, lunch, snack and dinner until there are three days to learn from.
+        let starting = [8 * 60, 12 * 60 + 30, 16 * 60, 19 * 60]
         guard days >= 3 else { return starting }
         var groups: [[(day: Date, minute: Int)]] = []
         for meal in meals {
@@ -77,6 +77,11 @@ struct Advice: Equatable {
     }
 
     private static let fitting = 0.1, worthwhile = 0.04
+
+    /// Whether the meal card would say of this plate that it fits.
+    static func fits(_ plate: Plate, target: Macros, goal: Macros) -> Bool {
+        gaps(plate, target, goal).values.reduce(0, +) < fitting
+    }
 
     /// Nil when nothing on the plate is counted.
     init?(plate: Plate, goal: Macros, eaten: Macros, meals: Int, memory: FoodMemory, food: (String) -> FoodFacts?) {

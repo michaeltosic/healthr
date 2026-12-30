@@ -14,11 +14,17 @@ healthr is a SwiftUI app for iPhone and iPad that logs meals, shows your numbers
 
 Home shows the goal, today’s meals from the diary and what is left of the day, and a meal card compares its plate with its day. A goal is energy a day, split into grams of protein, carbs and fat. Say it in the field, such as “more protein” or “1,800 kcal”, or use the steppers on the goal card. Fixed rules work it out on the device, with no model. The app shows the proposal and nothing counts until you set it; the card can undo it. What the rules cannot read they ask about, and the words can still be logged as food. A change counts from that day on, and earlier days keep their goal.
 
-The reminder switch on the goal card only keeps your choice: no reminders are sent yet.
+## Reminders before meals
+
+**Remind me before meals** on the goal card is off until you switch it on; the app then asks iOS for permission to send notifications. 20 minutes before each usual meal a reminder says what that meal should carry, and names one of your usual meals if it fits. The usual times are those the advice below uses. The iPhone schedules the reminders itself, with no server and no connection.
+
+- **Grab** opens the camera card. **Not now** ends reminders for that meal today, and logging the meal early does too.
+- The same reminder shows on Home above the field until 90 minutes after the meal's time.
+- iOS keeps a reminder's text as it was scheduled. The app schedules the next eight again when it opens, when the diary or goal changes and, when iOS allows, in the background. Unopened for some days, it runs out of reminders.
 
 ## Before you eat
 
-Once you have a goal, a meal you are about to log says whether it fits. What this meal should carry is what is left of the goal today, shared by the meals still to come; those follow the times you usually eat, learned from the last two weeks, and are three a day until there are three days to learn from. A plate that fits says so. Otherwise up to three changes are offered: swap a food, leave one out or take half, or add one. One press changes the rows and the card undoes it. All of it is counted on the device from the food table, with no model and no connection, and you can log without taking any of it. A meal eaten more than two hours ago gets no advice.
+Once you have a goal, a meal you are about to log says whether it fits. What this meal should carry is what is left of the goal today, shared by the meals still to come; those follow the times you usually eat, learned from the last two weeks, and are breakfast at 8:00, lunch at 12:30, a snack at 16:00 and dinner at 19:00 until there are three days to learn from. A plate that fits says so. Otherwise up to three changes are offered: swap a food, leave one out or take half, or add one. One press changes the rows and the card undoes it. All of it is counted on the device from the food table, with no model and no connection, and you can log without taking any of it. A meal eaten more than two hours ago gets no advice.
 
 ## Your numbers on Home
 

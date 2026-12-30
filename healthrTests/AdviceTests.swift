@@ -157,11 +157,11 @@ final class AdviceTests: XCTestCase {
                       makerID: UUID(), earlierVersionID: nil)
             })
         }
-        // Too little history: three meals.
+        // Too little history: breakfast, lunch, snack and dinner at fixed times, as the reminders name them.
         let new = history([at(-1, 10)])
-        XCTAssertEqual(new.usualMealTimes(now: at(0, 12), calendar: calendar), [480, 750, 1140])
-        XCTAssertEqual(new.mealsToCome(at: at(0, 7), calendar: calendar), 3)
-        XCTAssertEqual(new.mealsToCome(at: at(0, 12), calendar: calendar), 2)
+        XCTAssertEqual(new.usualMealTimes(now: at(0, 12), calendar: calendar), [480, 750, 960, 1140])
+        XCTAssertEqual(new.mealsToCome(at: at(0, 7), calendar: calendar), 4)
+        XCTAssertEqual(new.mealsToCome(at: at(0, 12), calendar: calendar), 3)
         XCTAssertEqual(new.mealsToCome(at: at(0, 18, 30), calendar: calendar), 1)
 
         // Four days of a late breakfast, a lunch, a late dinner and one stray snack.
