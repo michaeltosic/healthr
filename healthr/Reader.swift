@@ -21,7 +21,7 @@ enum ReaderError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .address: return "Enter the address of your Hermes. A remote address needs HTTPS or a private link such as Tailscale."
+        case .address: return "Enter the address of your Hermes. A remote address needs HTTPS, or Tailscale with the name that ends in ts.net."
         case .wrongKey: return "Hermes did not accept this key. Check the key and connect again."
         case .unreachable: return "Hermes cannot be reached."
         case .timedOut: return "Hermes took too long to answer."
@@ -42,6 +42,7 @@ enum ReaderError: LocalizedError, Equatable {
 }
 
 /// The key is sent with every request, so plain HTTP is allowed only where the link itself is private.
+/// iOS also blocks plain HTTP to a Tailscale IP address, so Tailscale needs its ts.net name.
 func hermesURL(_ text: String) throws -> URL {
     var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if !text.contains("://") { text = "https://" + text }
@@ -57,11 +58,10 @@ func hermesURL(_ text: String) throws -> URL {
 
 private func isPrivateLink(_ host: String) -> Bool {
     let host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-    if host == "localhost" || host == "::1" || host.hasSuffix(".ts.net") || host.hasPrefix("fd7a:115c:a1e0:") { return true }
+    if host == "localhost" || host == "::1" || host.hasSuffix(".ts.net") { return true }
     // IPv4Address also accepts shorthand such as a single number, so require all four parts.
     guard host.split(separator: ".").count == 4, let bytes = IPv4Address(host)?.rawValue else { return false }
-    let first = bytes[bytes.startIndex], second = bytes[bytes.startIndex + 1]
-    return first == 127 || (first == 100 && (64...127).contains(second))
+    return bytes.first == 127
 }
 
 /// Chats that may still exist on Hermes. An id is noted before its request leaves, so a lost

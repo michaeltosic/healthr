@@ -7,7 +7,7 @@ healthr is a SwiftUI app frame for iPhone and iPad that works offline. Until a H
 Under the profile, **Your Hermes** takes the address and API key of a running Hermes API server. A meal photo or a typed sentence then becomes a list of foods and grams to check; nothing in that list is counted yet.
 
 - The key opens all tools of that agent, terminal commands included. Use a Hermes profile without terminal, file and browser tools.
-- A remote address needs HTTPS or a private link such as Tailscale. The key is kept only in the device's Keychain.
+- A remote address needs HTTPS. Over Tailscale, use the computer's name that ends in `ts.net`. The key is kept only in the device's Keychain.
 - Photos and sentences go to that Hermes and to wherever its model runs. Hermes keeps a copy of each photo for about a day.
 - The model must be able to see pictures; connecting checks this with a sample photo.
 - Each reading uses a chat of its own, deleted afterwards. When Hermes cannot be reached, the photo or sentence waits on the device and is read later.

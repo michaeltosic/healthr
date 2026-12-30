@@ -179,9 +179,9 @@ final class ReaderTests: XCTestCase {
         // Split so that the repository content check does not read them as real addresses.
         let http = "http:" + "//", https = "https:" + "//"
         let allowed = ["hermes.example.test", https + "hermes.example.test/v1/", http + "localhost:8642",
-                       http + "box.tail1234.ts.net:8642", http + "100.101.102" + ".103:8642", http + "127.0.0" + ".1:8642"]
+                       http + "box.tail1234.ts.net:8642", http + "127.0.0" + ".1:8642"]
         for address in allowed { XCTAssertNoThrow(try hermesURL(address), address) }
-        let refused = [http + "hermes.example.test", http + "192.168.1" + ".5:8642", http + "100.200.1" + ".1",
+        let refused = [http + "hermes.example.test", http + "192.168.1" + ".5:8642", http + "100.101.102" + ".103:8642",
                        http + "2130706433", http + "ts.net.example.test", "ftp:" + "//localhost",
                        https + "user:secret" + "@hermes.example.test", ""]
         for address in refused { XCTAssertThrowsError(try hermesURL(address), address) }
