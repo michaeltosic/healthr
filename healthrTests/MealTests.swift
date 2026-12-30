@@ -192,4 +192,36 @@ final class MealTests: XCTestCase {
         try Data(saved.utf8).write(to: place.appendingPathComponent("queue.json"))
         XCTAssertEqual(try ReadingQueue(folder: place).readings.map(\.words), ["Two eggs"])
     }
+
+    // The task asks that the meal card's plate comparison reads the real diary: a plate already in it
+    // counts once, and a meal of an earlier day is compared with that day.
+    func testThePlateIsComparedWithItsDayInTheDiary() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_800_230_400 + 18 * 3600)
+        let yesterday = now.addingTimeInterval(-86_400)
+        let area = UUID(), me = UUID(), lunch = UUID()
+        let goal = Macros(kcal: 1900, protein: 110, carbs: 240, fat: 55)
+        var store = LocalStore()
+        store.setGoal(goal, area: area, maker: me, now: yesterday, calendar: calendar)
+        store.update {
+            for (id, time, kcal) in [(lunch, now, 600.0), (UUID(), now, 300.0), (UUID(), yesterday, 500.0)] {
+                $0.entries.append(Entry(id: id, areaID: area, time: time, kind: "meal", values: ["kcal": kcal],
+                                        words: "", photos: [], makerID: me, earlierVersionID: nil))
+            }
+        }
+        let plate = Macros(kcal: 400)
+        func day(_ time: Date, replacing: UUID? = nil, logged: Bool = false) -> (goal: Macros?, eaten: Macros, logged: Bool) {
+            store.snapshot.plateDay(plate, at: time, replacing: replacing, logged: logged, now: now, calendar: calendar)
+        }
+        let draft = day(now)
+        XCTAssertEqual([draft.goal, draft.eaten], [goal, Macros(kcal: 900)])
+        XCTAssertFalse(draft.logged)
+        // Lunch with an edit not yet saved, then a new reading of lunch that keeps lunch's time.
+        XCTAssertEqual(day(now, replacing: lunch, logged: true).eaten, Macros(kcal: 700))
+        XCTAssertEqual(day(yesterday, replacing: lunch).eaten, Macros(kcal: 300))
+        let earlier = day(yesterday)
+        XCTAssertEqual(earlier.eaten, Macros(kcal: 900))
+        XCTAssertTrue(earlier.logged)
+    }
 }

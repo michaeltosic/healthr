@@ -11,7 +11,7 @@ healthr is a SwiftUI app for iPhone and iPad that logs meals and works offline. 
 
 ## Your goal
 
-A goal is energy a day, split into grams of protein, carbs and fat. Say it in the field, such as “more protein” or “1,800 kcal”, or use the steppers on the goal card. Fixed rules work it out on the device, with no model. The app shows the proposal and nothing counts until you set it; the card can undo it. What the rules cannot read they ask about, and the words can still be logged as food. A change counts from that day on, and earlier days keep their goal.
+Home shows the goal, today’s meals from the diary and what is left of the day, and a meal card compares its plate with its day. A goal is energy a day, split into grams of protein, carbs and fat. Say it in the field, such as “more protein” or “1,800 kcal”, or use the steppers on the goal card. Fixed rules work it out on the device, with no model. The app shows the proposal and nothing counts until you set it; the card can undo it. What the rules cannot read they ask about, and the words can still be logged as food. A change counts from that day on, and earlier days keep their goal.
 
 The reminder switch on the goal card only keeps your choice: no reminders are sent yet.
 
