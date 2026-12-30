@@ -123,8 +123,12 @@ private struct ParetoChart: View {
             ForEach(Array(found.bars.enumerated()), id: \.offset) { index, bar in
                 BarMark(x: .value("When", bar.label), y: .value("Share", bar.share * 100))
                     .foregroundStyle(metric.color.opacity(index < 2 ? 1 : 0.4))
-                    .annotation(position: .top) {
-                        if !small { Text(amount(bar.value)).font(.caption2).foregroundStyle(.secondary) }
+                    // The line starts on the first bar's top, so that bar holds its amount inside.
+                    .annotation(position: index == 0 ? .overlay : .top, alignment: index == 0 ? .top : .center) {
+                        if !small {
+                            Text(amount(bar.value)).font(.caption2).padding(.top, index == 0 ? 8 : 0)
+                                .foregroundStyle(index == 0 ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                        }
                     }
                     .accessibilityLabel(bar.label)
                     .accessibilityValue("\(amount(bar.value)), \(Int((bar.running * 100).rounded()))% together")
