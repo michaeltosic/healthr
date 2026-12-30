@@ -1,14 +1,14 @@
 import CryptoKit
 import Foundation
 
-/// What the home store already holds of a diary. It is saved inside the diary, so that the two
-/// cannot disagree: an empty or restored diary file never asks the store to remove anything.
+/// What the home store may hold of a diary. It is saved inside the diary, so that an empty or restored
+/// diary file never asks the store to remove anything. Connecting reads the store again, since it can lose records.
 struct SyncState: Codable, Equatable {
     /// The store that `sent` speaks of.
     var store: String?
     /// The diary has taken in the store's records since this phone last connected.
     var read = false
-    /// "kind/id" of each record the store has, with a hash of what it was last sent.
+    /// "kind/id" of each record the store may have, with a hash of what it confirmed. Empty until it confirms, and again after connecting.
     var sent: [String: String] = [:]
     /// When a sent record left the diary, so that its 30 days start then and not when it is sent.
     var removed: [String: Date] = [:]
@@ -103,8 +103,14 @@ extension Snapshot {
         let have = recordKeys.union(removedHere)
         let decoder = JSONDecoder()
         var order: [UUID]?
-        for record in records where !have.contains(record.key) {
+        for record in records {
             guard let json = record.json else { continue }
+            // One record holds everything learned about food, so the two are merged food by food.
+            if record.key == memoryKey, var own = foodMemory {
+                own.add(try decoder.decode(FoodMemory.self, from: json))
+                foodMemory = own
+            }
+            if have.contains(record.key) { continue }
             switch record.kind {
             case "areas": areas.append(try decoder.decode(Area.self, from: json))
             case "entries": entries.append(try decoder.decode(Entry.self, from: json))
@@ -139,6 +145,14 @@ extension LocalStore {
         return records.filter { state.sent[$0.key] != $0.hash } + gone
     }
 
+    /// Before these go out: the store may keep them though its answer is lost, so a later removal or
+    /// undo must still reach it.
+    mutating func sending(_ records: [StoreRecord]) {
+        var state = synced ?? SyncState()
+        for record in records { state.sent[record.key] = "" }
+        synced = state
+    }
+
     /// The store confirmed these.
     mutating func sent(_ records: [StoreRecord]) {
         var state = synced ?? SyncState()
@@ -158,6 +172,10 @@ extension LocalStore {
         var next = snapshot
         try next.restore(records, removedHere: Set(state.sent.keys))
         let have = Set(records.map(\.key))
+        // The store may have lost records or hold older ones, so only what it returned stays marked,
+        // and what this phone already had is sent again.
+        state.sent = state.sent.filter { have.contains($0.key) }.mapValues { _ in "" }
+        state.removed = state.removed.filter { have.contains($0.key) }
         // Marked as sent in this phone's own encoding, so that nothing goes straight back.
         for record in try next.records() where have.contains(record.key) && !had.contains(record.key) {
             state.sent[record.key] = record.hash
@@ -227,16 +245,16 @@ struct StoreDays: HomeStore {
     var link: StoreLink
 
     func countsFood(from day: String) async throws {
-        try await write("counts-from", ["day": day])
+        try await client.write([record("counts-from", ["day": day])], to: link)
     }
 
-    func put(_ day: DayUpload) async throws {
-        try await write(day.day, day.values.isEmpty && day.workouts == nil ? nil : day)
+    func put(_ days: [DayUpload]) async throws {
+        try await client.write(days.map { try record($0.day, $0.values.isEmpty && $0.workouts == nil ? nil : $0) }, to: link)
     }
 
-    private func write(_ id: String, _ value: (some Encodable)?) async throws {
+    private func record(_ id: String, _ value: (some Encodable)?) throws -> StoreRecord {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        try await client.write([StoreRecord(kind: "health", id: id, json: try value.map { try encoder.encode($0) })], to: link)
+        return StoreRecord(kind: "health", id: id, json: try value.map { try encoder.encode($0) })
     }
 }

@@ -136,6 +136,8 @@ final class Meals {
 
     private func openQueue() throws {
         queue = nil
+        // Or the diary of the connection before could be saved under the new one's file.
+        store = nil
         let next = try queues[demo] ?? ReadingQueue(folder: support.appendingPathComponent(demo ? "demo-readings" : "readings"))
         queues[demo] = next
         queue = next
@@ -528,8 +530,8 @@ final class Meals {
         guard let link, store != nil else { return }
         let task = Task {
             do {
-                try await copy(to: link)
-                if self.link == link { (lastCopied, storeProblem) = (Date(), nil) }
+                let answered = try await copy(to: link)
+                if answered, self.link == link { (lastCopied, storeProblem) = (Date(), nil) }
             } catch {
                 if self.link == link { storeProblem = error.localizedDescription }
             }
@@ -540,11 +542,13 @@ final class Meals {
     }
 
     /// Each answer is checked against the connection, which the person may have changed meanwhile.
-    private func copy(to link: StoreLink) async throws {
+    /// True when the store answered.
+    private func copy(to link: StoreLink) async throws -> Bool {
+        var answered = false
         if store?.synced?.read != true || store?.synced?.store != link.store {
             let records = try await client.records(link)
-            guard self.link == link else { return }
-            guard var merged = store else { return }
+            answered = true
+            guard self.link == link, var merged = store else { return answered }
             try merged.restore(records, from: link.store)
             guard save({ $0 = merged }) else { throw CocoaError(.fileWriteUnknown) }
         }
@@ -552,11 +556,14 @@ final class Meals {
         var tried: Set<String> = []
         while self.link == link, let waiting = try store?.waiting() {
             let batch = Array(waiting.filter { !tried.contains($0.key + ($0.hash ?? "")) }.prefix(200))
-            if batch.isEmpty { return }
+            if batch.isEmpty { break }
             tried.formUnion(batch.map { $0.key + ($0.hash ?? "") })
+            guard save({ $0.sending(batch) }) else { break }
             try await client.write(batch, to: link)
-            guard self.link == link, save({ $0.sent(batch) }) else { return }
+            answered = true
+            guard self.link == link, save({ $0.sent(batch) }) else { break }
         }
+        return answered
     }
 
     /// Nil leaves the words in the field, so that nothing typed is lost.
@@ -612,6 +619,7 @@ enum DiaryFileError: LocalizedError {
 #if os(iOS)
 struct StoreSetup: View {
     let meals: Meals
+    let health: Health
 
     var body: some View {
         Text("Your store").font(.title2)
@@ -628,7 +636,7 @@ struct StoreSetup: View {
             Text("To connect, open the link your store prints.").foregroundStyle(.secondary)
         }
         Text("Photos stay on this phone.").foregroundStyle(.secondary)
-        if let problem = meals.storeProblem { Text(problem) }
+        if let problem = meals.storeProblem ?? (meals.link == nil ? nil : health.storeProblem) { Text(problem) }
     }
 }
 

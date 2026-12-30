@@ -499,14 +499,14 @@ struct HealthCard: View {
         Text(countingNote).font(.caption).foregroundStyle(.secondary)
         Divider()
         Text("Send to your home store").font(.headline)
-        Text(health.store == nil ? "There is no home store yet, so nothing leaves this device. Your choices are kept."
+        Text(health.store == nil ? "No home store is connected, so nothing leaves this device. Your choices are kept."
              : "Only what is on here is sent.").font(.caption).foregroundStyle(.secondary)
         ForEach(Metric.allCases, id: \.self) { metric in send(metric.rawValue, metric.title) }
         send(HealthKind.workouts.rawValue, "Workouts")
     }
 
     private var countingNote: String {
-        if !connected { return "Connect your Hermes first. Demo meals are never written." }
+        if !connected { return "Connect your Hermes or your store first. Demo meals are never written." }
         if !health.counts { return "Saves the meals you log from then on. Stop logging food in other apps when you turn it on." }
         guard let from = health.countsFrom else {
             return "Another app has food for today. Saving starts with the first day that has none."

@@ -144,17 +144,18 @@ struct HomeFrame: View {
             .task(id: scenePhase) {
                 if scenePhase == .active {
                     await health.refresh()
-                    await health.sync()
                 }
+                // The store's sends run on their own: one that does not answer must not hold up waiting meals.
+                if scenePhase == .active { Task { await health.sync() } }
                 while scenePhase == .active && !Task.isCancelled {
-                    await meals.sync()
+                    Task { await meals.sync() }
                     await meals.readWaiting()
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }
             }
             // Apple Health follows a meal as soon as it is logged, corrected or taken back.
             .onChange(of: meals.store?.snapshot.entries) { Task { await health.sync() } }
-            // A problem with Apple Health or the home store is told like any other.
+            // A problem with Apple Health is told like any other.
             .onChange(of: health.problem) { _, value in
                 if let value { storageError = value; health.problem = nil }
             }
@@ -462,7 +463,7 @@ struct HomeFrame: View {
         case .hermes:
             HermesSetup(meals: meals, address: $hermesAddress, key: $hermesKey)
         case .store:
-            StoreSetup(meals: meals)
+            StoreSetup(meals: meals, health: health)
         case .chats:
             Text("Your conversations will appear here.").foregroundStyle(.secondary)
         case .diary:

@@ -17,6 +17,13 @@ final class SyncTests: XCTestCase {
         private(set) var written: [[String: Any]] = []
 
         func set(_ next: State) { state = next }
+        /// As after an older backup was put back.
+        func lose(_ key: String) { records.removeAll { $0.kind + "/" + $0.id == key } }
+        /// The usual amounts in the store's one record of what was learned about food.
+        func amounts() -> [Double] {
+            let memory = records.first { $0.id == "food" }?.data as? [String: Any]
+            return ((memory?["portions"] as? [String: [Double]]) ?? [:]).values.flatMap { $0 }.sorted()
+        }
         var held: [String] { records.filter { $0.data != nil }.map { $0.kind + "/" + $0.id } }
 
         func send(_ request: URLRequest) throws -> (Data, URLResponse) {
@@ -94,6 +101,61 @@ final class SyncTests: XCTestCase {
         await meals.sync()
         let after = await shelf.written.count
         XCTAssertEqual(after, sends)
+
+        // A pass that had nothing to send reached no one, so it says nothing new.
+        let copied = meals.lastCopied
+        await shelf.set(.down)
+        await meals.sync()
+        XCTAssertEqual(meals.lastCopied, copied)
+    }
+
+    func testARemovalOrUndoReachesTheStoreThatKeptAWriteButLostItsAnswer() async throws {
+        let shelf = Shelf(), meals = phone(shelf, at: folder())
+        await meals.sync()
+        await shelf.set(.losesAnswers)
+        let id = try log(meals, "oats", 60)
+        await meals.sync()
+        await shelf.set(.up)
+        meals.save { $0.remove(entry: id) }
+        await meals.sync()
+        let removed = await shelf.held
+        XCTAssertFalse(removed.contains("entries/" + id.uuidString))
+
+        let kept = try log(meals, "rice", 180)
+        await meals.sync()
+        await shelf.set(.losesAnswers)
+        meals.save { $0.remove(entry: kept) }
+        await meals.sync()
+        meals.save { $0.undo() }
+        await shelf.set(.up)
+        await meals.sync()
+        let held = await shelf.held
+        XCTAssertTrue(held.contains("entries/" + kept.uuidString))
+    }
+
+    func testConnectingAgainSendsWhatTheStoreLost() async throws {
+        let shelf = Shelf(), meals = phone(shelf, at: folder())
+        let id = try log(meals, "oats", 60)
+        await meals.sync()
+        await shelf.lose("entries/" + id.uuidString)
+        try meals.adopt(link)
+        await meals.sync()
+        let held = await shelf.held
+        XCTAssertEqual(held.sorted(), try expected(meals))
+    }
+
+    func testAQueueThatCannotBeOpenedLeavesTheDemoOutOfTheDiaryAndTheStore() async throws {
+        let shelf = Shelf(), support = folder()
+        let queue = support.appendingPathComponent("readings")
+        try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: true)
+        try Data("cut off".utf8).write(to: queue.appendingPathComponent("queue.json"))
+        let meals = phone(shelf, at: support, connected: false)
+        XCTAssertThrowsError(try meals.adopt(link))
+        await meals.sync()
+        XCTAssertNil(meals.store)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("diary.json").path))
+        let written = await shelf.written
+        XCTAssertEqual(written.count, 0)
     }
 
     func testANewPhoneGetsTheSameDiaryAndSendsNothingBack() async throws {
@@ -132,6 +194,10 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(Set(try XCTUnwrap(new.store).snapshot.entries.map(\.id)), [kept, removed, own])
         let held = await shelf.held
         XCTAssertEqual(held.sorted(), try expected(new))
+        let learned = try XCTUnwrap(new.store?.snapshot.foodMemory).portions.values.flatMap { $0 }
+        XCTAssertEqual(learned.sorted(), [60, 115, 180])
+        let amounts = await shelf.amounts()
+        XCTAssertEqual(amounts, [60, 115, 180])
 
         await shelf.set(.down)
         new.save { $0.remove(entry: removed) }
@@ -144,23 +210,41 @@ final class SyncTests: XCTestCase {
         XCTAssertFalse(now.contains("entries/" + removed.uuidString))
     }
 
-    func testAnAllowedNumberReachesTheStoreAndGoesWithTheDaysOnlyMeal() async throws {
+    func testAnAllowedNumberReachesTheStoreAndLeavesItWithItsMealOrItsSwitch() async throws {
         let shelf = Shelf()
         let store = StoreDays(client: StoreClient(send: { try await shelf.send($0) }), link: link)
-        var diary = LocalStore()
+        var diary = LocalStore(), holds = false
         diary.log(try plate("oats", 60), id: UUID(), areaID: area, makerID: me, time: noon, at: noon)
-        func send() async throws {
-            let figures = Figures(health: HealthDays(), reads: [], snapshot: diary.snapshot, now: noon, real: true)
-            try await deliver(uploads(figures, allowed: ["protein"], clearing: true), countsFrom: nil, to: store)
+        func send(_ allowed: Set<String>) async throws {
+            var figures = Figures(health: HealthDays(), reads: [], snapshot: diary.snapshot, now: noon, real: true)
+            figures.countsFrom = dayKey(noon)
+            try await deliver(figures, allowed: allowed, holds: &holds, to: store)
         }
-        try await send()
-        let held = await shelf.held
-        XCTAssertEqual(held, ["health/" + dayKey(noon)])
+        try await send([])
+        var written = await shelf.written
+        XCTAssertEqual(written.count, 0)
 
+        try await send(["protein"])
+        var held = await shelf.held
+        XCTAssertEqual(held.sorted(), ["health/" + dayKey(noon), "health/counts-from"].sorted())
+
+        // Switching the last number off takes the days back, one time, and tells the store nothing else.
+        let before = await shelf.written.count
+        try await send([])
+        written = await shelf.written
+        XCTAssertFalse(written.dropFirst(before).contains { $0["id"] as? String == "counts-from" })
+        held = await shelf.held
+        XCTAssertEqual(held, ["health/counts-from"])
+        let sends = await shelf.written.count
+        try await send([])
+        written = await shelf.written
+        XCTAssertEqual(written.count, sends)
+
+        try await send(["protein"])
         diary.update(at: noon) { $0.entries.removeAll() }
-        try await send()
-        let after = await shelf.held
-        XCTAssertEqual(after, [])
+        try await send(["protein"])
+        held = await shelf.held
+        XCTAssertEqual(held, ["health/counts-from"])
     }
 
     func testARemovalIsSentWithTheTimeItHappened() throws {

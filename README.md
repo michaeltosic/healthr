@@ -40,7 +40,7 @@ Home shows protein, calories, sleep, bedtime, steps, weight and meals logged as 
 
 Nothing is read until you switch it on, one kind at a time: food, sleep, steps, weight or workouts. Blood pressure and the other vitals are never asked for, and workouts are only read. iOS does not say whether reading was refused; a refused kind reads as empty and Home says to check.
 
-**This app counts my food** starts off and needs your own diary, so a connected Hermes. Switched on, logged meals are saved to Apple Health from the first day that has no food from another app there, and follow later corrections and removals. A day's food comes from one source and is never a sum: another app's food in Apple Health before that day, your diary from it on. If reading food is refused, healthr cannot see another app's meals, so switch that app's writing off first.
+**This app counts my food** starts off and needs your own diary, so a connected Hermes or home store. Switched on, logged meals are saved to Apple Health from the first day that has no food from another app there, and follow later corrections and removals. A day's food comes from one source and is never a sum: another app's food in Apple Health before that day, your diary from it on. If reading food is refused, healthr cannot see another app's meals, so switch that app's writing off first.
 
 You also choose which numbers may go to [your own store](#your-own-store); all start off. A debug build in the simulator launched with `-seed-health` writes invented days into its Apple Health.
 
@@ -58,7 +58,7 @@ Under the profile, **Your Hermes** takes the address and API key of a running He
 
 ## Your own store
 
-`store/` holds a small server (FastAPI and SQLite) that keeps a second copy of the diary: meals, goals, cards, blocks and usual amounts. It never gets a photo, holds no model address and calls no other service. Of the health numbers it gets only the ones switched on under Apple Health, one record a day for today and the 28 days before; a day older than that keeps the total it was last sent, even if a meal of that day is removed later.
+`store/` holds a small server (FastAPI and SQLite) that keeps a second copy of the diary: meals, goals, cards, blocks and usual amounts. It never gets a photo, holds no model address and calls no other service. Of the health numbers it gets only the ones switched on under Apple Health, one record a day for today and the 28 days before; a day older than that keeps what it was last sent, even after a meal of that day is removed or a number is switched off.
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r store/requirements.txt
@@ -70,7 +70,7 @@ python3 -m venv .venv && .venv/bin/pip install -r store/requirements.txt
 - The store listens on its own computer only. For a phone, put HTTPS in front of it, or reach it over Tailscale by the name that ends in `ts.net`.
 - The app sends what changed after each change, and each minute while it is open. Offline changes wait in the diary file.
 - A new phone that opens a link gets the diary back, without photos. A phone that already has meals keeps them, and both sets are merged. Changes made on one phone afterwards do not appear on another.
-- A removed meal can be brought back for 30 days, then its data is deleted from the store's database. Backups you make of that folder are yours to expire.
+- The store keeps a removed meal's data for 30 days, then deletes it from its database. Backups you make of that folder are yours to expire.
 - `keys` lists the connected phones and `revoke <number>` switches one off. The data folder is `~/.healthr-store`, or set `--data`.
 
 Keys, one-time codes, the request size guard and undo follow [Katori](licenses/Katori-MIT.txt) by OpenVibes (MIT).
