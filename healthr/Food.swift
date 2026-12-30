@@ -176,7 +176,7 @@ struct FoodTable {
     /// "rice" or "egg" ate it cooked, and "milk" or "butter" is one particular row among many.
     private static let defaults: [String: String] = Dictionary(uniqueKeysWithValues: [
         ("almond", "H210100"), ("almond milk", "H800000"), ("bacon", "W415082"), ("beer", "P163000"),
-        ("bell pepper", "G543100"), ("cream cheese", "M710800"), ("ham", "W424000"),
+        ("bell pepper", "G543100"), ("cherry tomatoes", "G561100"), ("cream cheese", "M710800"), ("ham", "W424000"),
         ("bread", "B311000"), ("brown rice", "C351032"), ("butter", "Q630000"), ("cheddar", "M303700"),
         ("chicken breast", "V416182"), ("chickpeas", "H720902"), ("chips", "K280100"), ("coffee", "N410100"),
         ("cola", "N330000"), ("couscous", "C119232"), ("egg", "E111132"), ("french fries", "K130592"),
@@ -184,7 +184,7 @@ struct FoodTable {
         ("kidney beans", "H742132"), ("lentils", "H730132"), ("mayonnaise", "Q991000"), ("milk", "M111300"),
         ("mozzarella", "M032100"), ("muesli", "C512600"), ("mushroom", "K701100"), ("oat milk", "C660000"),
         ("oatmeal", "X9A2120"), ("oats", "C133000"), ("pasta", "E401032"), ("porridge", "X9A2120"),
-        ("potato", "X610042"), ("quark", "M713300"), ("quinoa", "C118032"), ("raw rice", "C352000"),
+        ("potato", "X610042"), ("quark", "M713300"), ("quinoa", "C118032"), ("raw rice", "C352000"), ("red onion", "G480100"),
         ("rice", "X820162"), ("salmon", "T410082"), ("soy milk", "H841100"), ("spaghetti", "E401032"),
         ("sugar", "S111000"), ("sweet potato", "K420132"), ("tea", "N630000"), ("tuna", "T121902"),
         ("water", "N110000"), ("white bread", "B311000"), ("whole milk", "M111300"),

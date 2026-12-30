@@ -57,6 +57,16 @@ final class Meals {
     private var queues: [Bool: ReadingQueue] = [:]
     var problem: String?
     var connected: Bool { reader != nil }
+    /// The draft logged last, kept so that Log can be taken back without losing it.
+    private(set) var lastLog: Reading?
+    /// Nil when the diary cannot be read, so that it is never overwritten by an empty one.
+    private(set) var store: LocalStore?
+    /// Barcode products found before.
+    private(set) var known: [FoodFacts] = []
+    static let person = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+    private static let food = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    @ObservationIgnored private lazy var table = try? FoodTable.bundled()
+    @ObservationIgnored private lazy var products = ProductLookup(file: support.appendingPathComponent("products.json"))
     var address: String { reader?.address.absoluteString ?? "" }
 
     private let demoHost = MadeUpHost()
@@ -92,6 +102,155 @@ final class Meals {
         let next = try queues[connected] ?? ReadingQueue(folder: support.appendingPathComponent(connected ? "readings" : "demo-readings"))
         queues[connected] = next
         queue = next
+        try openDiary()
+    }
+
+    private var diaryFile: URL { support.appendingPathComponent(connected ? "diary.json" : "demo.json") }
+    private var photos: URL { support.appendingPathComponent(connected ? "photos" : "demo-photos") }
+
+    private func openDiary() throws {
+        store = nil
+        lastLog = nil
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        var folder = photos
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        if FileManager.default.fileExists(atPath: diaryFile.path) {
+            store = try LocalStore.load(from: diaryFile)
+        } else {
+            store = LocalStore()
+            if !connected, let table { save { $0.addDemoMeals(table: table, areaID: Self.food, makerID: Self.person) } }
+        }
+        Task {
+            do { known = try await products.kept() } catch { problem = error.localizedDescription }
+        }
+    }
+
+    /// Nothing changes on screen unless it is on disk.
+    @discardableResult
+    func save(_ edit: (inout LocalStore) -> Void) -> Bool {
+        guard var next = store else {
+            problem = "The diary could not be read, so nothing is written to it."
+            return false
+        }
+        edit(&next)
+        do {
+            try next.save(to: diaryFile)
+            store = next
+            return true
+        } catch {
+            problem = error.localizedDescription
+            return false
+        }
+    }
+
+    private var memory: FoodMemory { store?.snapshot.foodMemory ?? FoodMemory() }
+
+    func plate(_ reading: Reading) -> Plate? {
+        table.flatMap { reading.plate(table: $0, memory: memory, known: known) }
+    }
+
+    func item(_ food: Food) -> MealItem {
+        table?.item(food, memory: memory, known: known) ?? MealItem(name: food.name, grams: food.grams)
+    }
+
+    func match(_ words: String) -> FoodMatch {
+        table?.match(words, memory: memory, known: known) ?? .unknown(suggestions: [])
+    }
+
+    /// Other foods the row might be.
+    func close(to item: MealItem) -> [FoodFacts] {
+        let found: [FoodFacts]
+        switch match(item.name) {
+        case .found(let best, let close): found = [best] + close
+        case .unknown(let suggestions): found = suggestions
+        }
+        return Array(found.filter { $0.id != item.food?.id }.prefix(3))
+    }
+
+    func photo(_ id: UUID) -> URL { photos.appendingPathComponent(id.uuidString + ".jpg") }
+
+    /// The photo and the diary are written before the draft goes, so a failure loses neither.
+    func log(_ reading: Reading, _ plate: Plate) -> Bool {
+        guard let queue else { return false }
+        do {
+            if reading.isPhoto, !FileManager.default.fileExists(atPath: photo(reading.id).path) {
+                try FileManager.default.copyItem(at: queue.photo(reading), to: photo(reading.id))
+            }
+        } catch {
+            problem = error.localizedDescription
+            return false
+        }
+        let saved = save { store in
+            if let replaced = reading.replaces, store.snapshot.entries.contains(where: { $0.id == replaced }) {
+                store.change(replaced, to: plate, makerID: Self.person, photos: [reading.id])
+            } else {
+                store.log(plate, id: reading.id, areaID: Self.food, makerID: Self.person, time: reading.eaten,
+                          words: reading.said.joined(separator: ". "), photos: reading.isPhoto ? [reading.id] : [])
+            }
+        }
+        guard saved, change({ try $0.remove(reading) }) else { return false }
+        lastLog = reading
+        return true
+    }
+
+    /// The draft comes back before the entry goes.
+    func undoLog() {
+        guard let reading = lastLog,
+              change({ try $0.restore(reading, photo: reading.isPhoto ? Data(contentsOf: photo(reading.id)) : nil) })
+        else { return }
+        if save({ store in
+            if let replaced = reading.replaces { store.undoMealChange(replaced) } else { store.remove(entry: reading.id) }
+        }) { lastLog = nil }
+    }
+
+    func setGoal(_ split: Macros) -> UUID? {
+        var id: UUID?
+        return save { id = $0.setGoal(split, area: Self.food, maker: Self.person) } ? id : nil
+    }
+
+    func logAgain(_ plate: Plate) -> UUID? {
+        let id = UUID()
+        return save { $0.log(plate, id: id, areaID: Self.food, makerID: Self.person, time: Date()) } ? id : nil
+    }
+
+    /// A new draft from the same photo; the logged meal stays as it is until the draft replaces it.
+    func readAgain(_ entry: Entry) -> UUID? {
+        guard let last = entry.photos.last else { return nil }
+        var id: UUID?
+        change { id = try $0.add(photo: Data(contentsOf: photo(last)), replaces: entry.id) }
+        return id
+    }
+
+    /// Nil, with the reason in `problem`, when Hermes cannot read the words now.
+    func read(words: String) async -> [Food]? {
+        problem = nil
+        do { return try await (reader ?? demoHost.reader(language: language)).read(.words(words)) }
+        catch {
+            problem = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// A draft of the scanned product, at its usual amount or 100 g.
+    func scan(_ barcode: String) async -> UUID? {
+        problem = nil
+        do {
+            guard let food = try await products.product(barcode: barcode) else {
+                problem = "Open Food Facts has no numbers for this barcode."
+                return nil
+            }
+            known = try await products.kept()
+            let usual = memory.usualGrams(of: food.id)
+            var id: UUID?
+            change { id = try $0.add(barcode: barcode, item: MealItem(name: food.name, grams: Int(usual ?? 100),
+                                                                      food: food, usual: usual != nil)) }
+            return id
+        } catch {
+            problem = "The barcode could not be looked up. Scan it again later, or say what you ate."
+            return nil
+        }
     }
 
     /// Nothing is kept until the sample photo has been read.
@@ -133,17 +292,24 @@ final class Meals {
         let task = Task {
             // The sample check's chat is in use while connecting.
             if !connecting { await reader?.deleteLeftoverChats() }
-            do { try await queue.readWaiting(with: reader ?? demoHost.reader(language: language)) }
-            catch { problem = error.localizedDescription }
+            do {
+                try await queue.readWaiting(with: reader ?? demoHost.reader(language: language))
+                // Matching the table is slow enough that it is done once, not on every redraw.
+                for reading in queue.readings where reading.plate == nil {
+                    if let plate = plate(reading) { try queue.keep(plate, for: reading.id) }
+                }
+            } catch { problem = error.localizedDescription }
         }
         pass = task
         await task.value
         pass = nil
     }
 
-    /// False leaves the words in the field, so that nothing typed is lost.
-    func add(words: String) -> Bool {
-        change { try $0.add(words: words) }
+    /// Nil leaves the words in the field, so that nothing typed is lost.
+    func add(words: String) -> UUID? {
+        var id: UUID?
+        change { id = try $0.add(words: words) }
+        return id
     }
 
     @discardableResult
@@ -189,55 +355,9 @@ struct HermesSetup: View {
     }
 }
 
-struct ReadingList: View {
-    let meals: Meals
-
-    var body: some View {
-        if !meals.connected {
-            Text("Made-up host · invented results").font(.caption).foregroundStyle(.secondary)
-        }
-        Text("Nothing here is counted yet.").font(.caption).foregroundStyle(.secondary)
-        if let problem = meals.problem { Text(problem) }
-        if let queue = meals.queue {
-            if queue.readings.isEmpty { Text("No meals to check.").foregroundStyle(.secondary) }
-            ForEach(queue.readings.reversed()) { reading in
-                VStack(alignment: .leading, spacing: 6) {
-                    if let words = reading.words {
-                        Text(words).font(.headline)
-                    } else if let image = UIImage(contentsOfFile: queue.photo(reading).path) {
-                        Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                            .accessibilityLabel("Meal photo")
-                    }
-                    Text(reading.time, format: .dateTime.weekday().hour().minute())
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let foods = reading.foods {
-                        if foods.isEmpty { Text("No food found.") }
-                        ForEach(Array(foods.enumerated()), id: \.offset) { _, food in
-                            HStack {
-                                Text(food.name)
-                                Spacer()
-                                Text("\(food.grams) g").monospacedDigit()
-                            }.accessibilityElement(children: .combine)
-                        }
-                    } else if reading.failed {
-                        Text(reading.problem ?? "")
-                        Button("Try again") { meals.change { try $0.retry(reading) } }
-                    } else {
-                        Text(meals.reading ? "Reading…" : "Waiting. " + (reading.problem ?? ""))
-                    }
-                    Button("Remove", role: .destructive) { meals.change { try $0.remove(reading) } }
-                        .font(.caption)
-                }
-                Divider()
-            }
-        }
-    }
-}
-
 struct MealPhotoPicker: View {
     let meals: Meals
-    let added: () -> Void
+    let added: (UUID) -> Void
     @State private var picked: PhotosPickerItem?
 
     var body: some View {
@@ -250,7 +370,8 @@ struct MealPhotoPicker: View {
                         guard let data = try await item.loadTransferable(type: Data.self) else {
                             throw CocoaError(.fileReadUnknown)
                         }
-                        if meals.change({ try $0.add(photo: data) }) { added() }
+                        var id: UUID?
+                        if meals.change({ id = try $0.add(photo: data) }), let id { added(id) }
                     } catch { meals.problem = error.localizedDescription }
                 }
             }

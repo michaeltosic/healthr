@@ -87,6 +87,19 @@ extension Snapshot {
     }
 }
 
+extension Snapshot {
+    /// What the meal card compares a plate with. `time` is when it was eaten; `id` is the diary entry the plate
+    /// is, or will replace, so that it is not counted twice. A day that is over has no "after" to show.
+    func plateDay(_ plate: Macros, at time: Date, replacing id: UUID? = nil, logged: Bool,
+                  now: Date = Date(), calendar: Calendar = .current) -> (goal: Macros?, eaten: Macros, logged: Bool) {
+        let entry = entries.first { $0.id == id }
+        let time = entry?.time ?? time
+        let before = eaten(on: time, calendar: calendar) - (entry.map { Macros(values: $0.values) } ?? Macros())
+        let counted = logged || !calendar.isDate(time, inSameDayAs: now)
+        return (goal(on: time, calendar: calendar).map { Macros(values: $0.values) }, counted ? before + plate : before, counted)
+    }
+}
+
 extension LocalStore {
     /// Counts from today on; every earlier record stays, so earlier days keep their goal.
     @discardableResult
