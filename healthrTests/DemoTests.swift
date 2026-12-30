@@ -15,15 +15,14 @@ final class DemoTests: XCTestCase {
 
     // The approved preview specifies ingredient steps and portion dial values.
     func testMealAmountsAndPortionSteps() {
-        var meal = DemoMeal()
-        XCTAssertEqual(meal.calories, 321)
-        meal.adjust(0, direction: -1)
-        XCTAssertEqual(meal.rows[0].1, 70)
-        meal.adjust(1, direction: -1)
-        XCTAssertEqual(meal.rows[1].1, 45)
-        XCTAssertEqual(meal.shares[0], 0.1)
-        XCTAssertEqual(meal.shares[9], 1)
-        XCTAssertEqual(meal.shares[10], 1.5)
-        XCTAssertEqual(meal.shares[27], 10)
+        XCTAssertEqual(Plate.step(80, -1), 70)
+        XCTAssertEqual(Plate.step(50, -1), 45)
+        XCTAssertEqual(Plate.step(45, 1), 50)
+        XCTAssertEqual(Plate.step(50, 1), 60)
+        XCTAssertEqual(Plate.step(5, -1), 0)
+        XCTAssertEqual(Plate.shares[0], 0.1)
+        XCTAssertEqual(Plate.shares[9], 1)
+        XCTAssertEqual(Plate.shares[10], 1.5)
+        XCTAssertEqual(Plate.shares[27], 10)
     }
 }

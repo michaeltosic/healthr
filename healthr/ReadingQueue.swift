@@ -6,13 +6,36 @@ import UniformTypeIdentifiers
 struct Reading: Codable, Equatable, Identifiable {
     var id = UUID()
     var time = Date()
-    /// Nil means a photo, stored beside the queue under the reading's id.
+    /// The sentence that started the meal. Without it and without a barcode this is a photo,
+    /// stored beside the queue under the reading's id.
     var words: String?
+    var barcode: String?
+    /// Words said about a meal that Hermes has not read yet.
+    var notes: [String]?
+    /// The person's edits to the draft.
+    var plate: Plate?
+    /// The logged meal that this new reading of its photo would replace.
+    var replaces: UUID?
     var foods: [Food]?
     var problem: String?
     var failed = false
 
     var waiting: Bool { foods == nil && !failed }
+    var isPhoto: Bool { words == nil && barcode == nil }
+    var said: [String] { (words.map { [$0] } ?? []) + (notes ?? []) }
+
+    /// The person's draft, or else the foods Hermes listed, counted from the tables. The dial
+    /// starts at all and only their words move it.
+    func plate(table: FoodTable, memory: FoodMemory, known: [FoodFacts]) -> Plate? {
+        if let plate { return plate }
+        guard let foods else { return nil }
+        return Plate(items: foods.map { table.item($0, memory: memory, known: known) },
+                     share: said.compactMap { Said.share($0).share }.last ?? 1)
+    }
+
+    var eaten: Date {
+        said.compactMap { Said.time($0, now: time) }.last ?? time
+    }
 }
 
 /// Photos and sentences are on disk before anything reads them, and leave only when removed.
@@ -38,20 +61,44 @@ final class ReadingQueue {
 
     func photo(_ reading: Reading) -> URL { folder.appendingPathComponent(reading.id.uuidString + ".jpg") }
 
-    func add(words: String) throws {
+    @discardableResult
+    func add(words: String) throws -> UUID {
         try append(Reading(words: words))
     }
 
-    func add(photo data: Data) throws {
-        let reading = Reading()
+    /// The photo and its time are on disk before anything reads it.
+    @discardableResult
+    func add(photo data: Data, replaces: UUID? = nil) throws -> UUID {
+        let reading = Reading(replaces: replaces)
         try smallJPEG(data).write(to: photo(reading), options: .atomic)
-        try append(reading)
+        return try append(reading)
+    }
+
+    /// A barcode's product needs no reading by Hermes.
+    @discardableResult
+    func add(barcode: String, item: MealItem) throws -> UUID {
+        try append(Reading(barcode: barcode, plate: Plate(items: [item]), foods: []))
     }
 
     func remove(_ reading: Reading) throws {
         readings.removeAll { $0.id == reading.id }
         try save()
-        if reading.words == nil { try FileManager.default.removeItem(at: photo(reading)) }
+        if reading.isPhoto { try FileManager.default.removeItem(at: photo(reading)) }
+    }
+
+    /// Puts a removed draft back.
+    func restore(_ reading: Reading, photo data: Data?) throws {
+        guard !readings.contains(where: { $0.id == reading.id }) else { return }
+        try data?.write(to: photo(reading), options: .atomic)
+        try append(reading)
+    }
+
+    func keep(_ plate: Plate, for id: UUID) throws {
+        try update(id) { $0.plate = plate }
+    }
+
+    func note(_ words: String, for id: UUID) throws {
+        try update(id) { $0.notes = ($0.notes ?? []) + [words] }
     }
 
     func retry(_ reading: Reading) throws {
@@ -66,8 +113,20 @@ final class ReadingQueue {
         while !Task.isCancelled, let next = readings.first(where: { $0.waiting && !tried.contains($0.id) }) {
             tried.insert(next.id)
             do {
-                let input = try next.words.map(MealInput.words) ?? .photo(Data(contentsOf: photo(next)))
-                let foods = try await reader.read(input)
+                let input = try next.words.map { MealInput.words(spoken($0)) } ?? .photo(Data(contentsOf: photo(next)))
+                var foods = try await reader.read(input)
+                var done = 0
+                // Words can arrive while Hermes is still reading, so the list is read again each turn.
+                while let notes = readings.first(where: { $0.id == next.id })?.notes, done < notes.count {
+                    let note = notes[done]
+                    done += 1
+                    foods.removeAll { food in Said.leftOut(note).contains { Said.sameName(food.name, $0) } }
+                    if Said.share(note).rest.isEmpty { continue }
+                    for said in try await reader.read(.words(spoken(note))) {
+                        if let index = foods.firstIndex(where: { Said.sameName($0.name, said.name) }) { foods[index].grams = said.grams }
+                        else { foods.append(said) }
+                    }
+                }
                 try update(next.id) { $0.foods = foods; $0.problem = nil }
             } catch let error as ReaderError {
                 try update(next.id) { $0.problem = error.errorDescription; $0.failed = !error.canWait }
@@ -77,12 +136,19 @@ final class ReadingQueue {
         }
     }
 
-    private func append(_ reading: Reading) throws {
+    private func spoken(_ words: String) -> String {
+        let rest = Said.share(words).rest
+        return rest.isEmpty ? words : rest
+    }
+
+    @discardableResult
+    private func append(_ reading: Reading) throws -> UUID {
         readings.append(reading)
         do { try save() } catch {
             readings.removeLast()
             throw error
         }
+        return reading.id
     }
 
     private func update(_ id: UUID, _ edit: (inout Reading) -> Void) throws {

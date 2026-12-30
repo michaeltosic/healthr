@@ -66,7 +66,8 @@ struct MealRow: View {
         let numbers = Macros(values: meal.values)
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
-                Text(meal.words.isEmpty ? "Sample meal" : meal.words)
+                Text(meal.meal?.last?.plate.title ?? meal.words)
+                    .multilineTextAlignment(.leading)
                 Spacer()
                 Text(Macro.kcal.text(numbers.kcal)).monospacedDigit()
             }

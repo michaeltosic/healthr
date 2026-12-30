@@ -17,6 +17,8 @@ struct Entry: Codable, Equatable, Identifiable {
     var photos: [UUID]
     var makerID: UUID
     var earlierVersionID: UUID?
+    /// The food list of a meal, oldest first; `values` holds the totals of the last one.
+    var meal: [MealVersion]? = nil
 }
 
 struct Event: Codable, Equatable, Identifiable {
@@ -82,8 +84,6 @@ struct Change: Codable, Equatable, Identifiable {
 struct LocalStore: Codable {
     private(set) var snapshot = Snapshot()
     private(set) var changes: [Change] = []
-
-    init(snapshot: Snapshot = Snapshot()) { self.snapshot = snapshot }
 
     mutating func update(at time: Date = Date(), _ edit: (inout Snapshot) -> Void) {
         let before = snapshot

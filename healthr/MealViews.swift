@@ -1,0 +1,632 @@
+import SwiftUI
+
+private let accent = Color(red: 1, green: 0.66, blue: 0.25)
+
+/// The meal the card shows: a draft that waits to be logged, or a logged one.
+@MainActor @Observable
+final class MealSession {
+    enum Target: Equatable { case draft(UUID), logged(UUID) }
+
+    let meals = Meals.shared
+    private(set) var target: Target?
+    /// Changes to a logged meal, kept as one version when the card is left.
+    private var edited: Plate?
+    var selected: Int?
+    var note: String?
+    private(set) var working = false
+    /// The entry "Log this again" just made, which can still be taken back.
+    private(set) var again: UUID?
+
+    var reading: Reading? {
+        guard case .draft(let id) = target else { return nil }
+        return meals.queue?.readings.first { $0.id == id }
+    }
+
+    var entry: Entry? {
+        guard case .logged(let id) = target else { return nil }
+        return meals.store?.snapshot.entries.first { $0.id == id }
+    }
+
+    var plate: Plate? {
+        switch target {
+        case .draft: return reading.flatMap(meals.plate)
+        case .logged: return edited ?? entry?.meal?.last?.plate
+        case nil: return nil
+        }
+    }
+
+    var changed: Bool { edited != nil }
+
+    func open(_ next: Target) {
+        save()
+        target = next
+        selected = nil
+        note = nil
+        again = nil
+    }
+
+    func logAgain() {
+        save()
+        guard let plate, let id = meals.logAgain(plate) else { return }
+        open(.logged(id))
+        again = id
+        say(note: "Logged again, just now.")
+    }
+
+    func undoLogAgain() -> Bool {
+        guard let again, meals.save({ $0.remove(entry: again) }) else { return false }
+        self.again = nil
+        return true
+    }
+
+    func set(_ plate: Plate) {
+        switch target {
+        case .draft(let id): meals.change { try $0.keep(plate, for: id) }
+        case .logged: edited = plate == entry?.meal?.last?.plate ? nil : plate
+        case nil: break
+        }
+    }
+
+    /// A logged meal's edits are kept however the card is left.
+    func save() {
+        guard case .logged(let id) = target, let edited else { return }
+        if meals.save({ $0.change(id, to: edited, makerID: Meals.person) }) { self.edited = nil }
+    }
+
+    func undo() {
+        guard case .logged(let id) = target else { return }
+        if edited != nil { edited = nil }
+        else { meals.save { $0.undoMealChange(id) } }
+        selected = nil
+    }
+
+    func log() -> Bool {
+        switch target {
+        case .draft:
+            guard let reading, let plate else { return false }
+            return meals.log(reading, plate)
+        case .logged:
+            save()
+            return edited == nil
+        case nil: return false
+        }
+    }
+
+    func step(_ index: Int, _ direction: Int) {
+        guard var plate, plate.items.indices.contains(index) else { return }
+        let grams = Plate.step(plate.items[index].grams, direction)
+        if grams == 0 { takeOut(index) } else {
+            plate.items[index].grams = grams
+            plate.items[index].usual = false
+            set(plate)
+        }
+    }
+
+    func takeOut(_ index: Int) {
+        guard var plate, plate.items.indices.contains(index) else { return }
+        let name = plate.items.remove(at: index).name
+        set(plate)
+        selected = nil
+        say(note: "Took out \(name).")
+    }
+
+    func add(_ item: MealItem) {
+        guard var plate else { return }
+        plate.items.append(item)
+        set(plate)
+    }
+
+    /// Counts the row as another food, and remembers that for the next time.
+    func count(_ index: Int, as food: FoodFacts, name: String? = nil) {
+        guard var plate, plate.items.indices.contains(index) else { return }
+        let words = plate.items[index].name
+        plate.items[index].food = food
+        plate.items[index].name = name ?? food.name
+        set(plate)
+        selected = nil
+        meals.save { store in
+            store.update { snapshot in
+                var memory = snapshot.foodMemory ?? FoodMemory()
+                memory.remember(words, means: food.id)
+                snapshot.foodMemory = memory
+            }
+        }
+    }
+
+    /// Words about the open meal. False leaves them in the field, so that nothing is lost.
+    func say(_ words: String) async -> Bool {
+        guard !working else { return false }
+        if let index = selected, var plate, plate.items.indices.contains(index) {
+            if case .found(let food, _) = meals.match(words) {
+                count(index, as: food, name: words)
+            } else {
+                plate.items[index].name = words
+                plate.items[index].food = nil
+                set(plate)
+                selected = nil
+            }
+            return true
+        }
+        // Hermes has not listed the photo yet: the words wait with it.
+        if case .draft(let id) = target, plate == nil {
+            return meals.change { try $0.note(words, for: id) }
+        }
+        let (share, rest) = Said.share(words)
+        var said: [MealItem] = []
+        if Said.marks(rest, names: []).contains(where: { $0.mark == .missed }) {
+            working = true
+            defer { working = false }
+            let asked = target
+            guard let foods = await meals.read(words: rest) else { return false }
+            // The person may have left this meal while Hermes was reading.
+            guard asked == target else { return false }
+            said = foods.map(meals.item)
+        }
+        guard var plate else { return false }
+        plate.leaveOut(Said.leftOut(words))
+        plate.merge(said)
+        if let share { plate.share = share }
+        switch target {
+        case .draft(let id): meals.change { try $0.note(words, for: id) }
+        case .logged(let id):
+            meals.save { store in
+                store.update { snapshot in
+                    guard let index = snapshot.entries.firstIndex(where: { $0.id == id }) else { return }
+                    let earlier = snapshot.entries[index].words
+                    snapshot.entries[index].words = earlier.isEmpty ? words : earlier + ". " + words
+                }
+            }
+        case nil: break
+        }
+        set(plate)
+        return true
+    }
+
+    private func say(note: String) {
+        self.note = note
+        AccessibilityNotification.Announcement(note).post()
+    }
+}
+
+private struct Counting: View, Animatable {
+    var value: Double
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+    var body: some View { Text(value.rounded(), format: .number.precision(.fractionLength(0))).monospacedDigit() }
+}
+
+/// The scrolling part of the meal card.
+struct MealCard: View {
+    let session: MealSession
+    let opened: (MealSession.Target) -> Void
+    let done: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 54.0
+    @State private var shown: [String: Double] = [:]
+
+    private var meals: Meals { session.meals }
+
+    var body: some View {
+        let plate = session.plate
+        header(plate)
+        if let entry = session.entry {
+            Text(entry.time, format: .dateTime.weekday().day().month().hour().minute())
+                .font(.caption).foregroundStyle(.secondary)
+            if session.again != nil {
+                Button("Undo logging it again") { if session.undoLogAgain() { done() } }.frame(minHeight: 44)
+            }
+        } else if let reading = session.reading {
+            Text(reading.eaten, format: .dateTime.weekday().hour().minute())
+                .font(.caption).foregroundStyle(.secondary)
+            Text(meals.connected ? "Not counted until you log it" : "Made-up host · not counted until you log it")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        sentence(plate)
+        if let plate {
+            if plate.items.isEmpty { Text("No food found. Say what you ate in the field below.") }
+            against(plate)
+            rows(plate)
+            if let note = session.note { Text(note).font(.callout).foregroundStyle(.secondary) }
+            if session.working { ProgressView("Reading your words…") }
+            hidden(plate)
+        } else if let reading = session.reading {
+            if reading.failed {
+                Text(reading.problem ?? "")
+                Button("Try again") { meals.change { try $0.retry(reading) } }
+            } else if meals.reading {
+                ProgressView("Reading…")
+            } else {
+                Text("Waiting. " + (reading.problem ?? "") + " It is read later.")
+            }
+        }
+        if let problem = meals.problem { Text(problem) }
+        history
+        actions(plate)
+        if let plate, plate.items.contains(where: { $0.food != nil }) {
+            Text(FoodCredit.table).font(.caption2).foregroundStyle(.secondary)
+            if plate.items.contains(where: { $0.food?.id.allSatisfy(\.isNumber) == true }) {
+                Text(FoodCredit.barcodes).font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private func header(_ plate: Plate?) -> some View {
+        let values = plate?.values ?? [:]
+        let calories = HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Counting(value: shown["kcal"] ?? 0).font(.system(size: numberSize, weight: .light))
+            Text("kcal").font(.caption)
+        }.dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(Int(values["kcal"] ?? 0)) kilocalories")
+        Group {
+            if let url = photo {
+                Color.clear
+                    .frame(maxWidth: .infinity).frame(height: typeSize.isAccessibilitySize ? 140 : 190)
+                    .overlay { StoredPhoto(url: url, side: 1200) }
+                    // The part that was not eaten is dimmed.
+                    .overlay(alignment: .trailing) {
+                        GeometryReader { area in
+                            Color.black.opacity(0.6)
+                                .frame(width: area.size.width * max(0, 1 - (plate?.share ?? 1)))
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if plate != nil {
+                            calories.padding(.horizontal, 12).padding(.vertical, 4)
+                                .foregroundStyle(.white).background(.black.opacity(0.8), in: Capsule())
+                                .padding(10)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 22))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Meal photo")
+            } else if plate != nil {
+                calories
+            }
+        }
+        .onChange(of: values, initial: true) { _, next in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.8)) { shown = next }
+        }
+        if plate != nil {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 20))
+            layout {
+                macro("Protein", "protein", .pink)
+                macro("Carbs", "carbs", .blue)
+                macro("Fat", "fat", .mint)
+            }
+        }
+    }
+
+    private func macro(_ title: String, _ key: String, _ color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            // The number counts up after the calories.
+            Counting(value: shown[key] ?? 0).font(.title2.weight(.light)).foregroundStyle(color)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.8).delay(0.5), value: shown[key])
+            Text("g \(title.lowercased())").font(.caption).foregroundStyle(.secondary)
+        }.accessibilityElement(children: .combine)
+    }
+
+    private var photo: URL? {
+        if let reading = session.reading { return reading.isPhoto ? meals.queue?.photo(reading) : nil }
+        return session.entry?.photos.last.map(meals.photo)
+    }
+
+    @ViewBuilder private func sentence(_ plate: Plate?) -> some View {
+        let said = session.reading?.said.joined(separator: ". ") ?? session.entry?.words ?? ""
+        if !said.isEmpty {
+            if let plate {
+                var text = AttributedString()
+                let _ = Said.marks(said, names: plate.items.map(\.name)).forEach { run in
+                    var part = AttributedString(run.text)
+                    if run.mark == .caught { part.underlineStyle = .single }
+                    if run.mark == .missed { part.strikethroughStyle = .single }
+                    text += part
+                }
+                let missed = Said.marks(said, names: plate.items.map(\.name)).filter { $0.mark == .missed }.map(\.text)
+                Text(text).padding(10).foregroundStyle(.black).background(accent, in: RoundedRectangle(cornerRadius: 18))
+                    .accessibilityLabel(missed.isEmpty ? said : "\(said). Not caught: \(missed.joined(separator: ", "))")
+            } else {
+                Text(said).padding(10).foregroundStyle(.black).background(accent, in: RoundedRectangle(cornerRadius: 18))
+            }
+        }
+    }
+
+    @ViewBuilder private func against(_ plate: Plate) -> some View {
+        let numbers = Macros(values: plate.values)
+        let entry = session.entry
+        if let snapshot = meals.store?.snapshot, let time = entry?.time ?? session.reading?.eaten {
+            let day = snapshot.plateDay(numbers, at: time, replacing: entry?.id ?? session.reading?.replaces, logged: entry != nil)
+            PlateLines(plate: numbers, goal: day.goal, eaten: day.eaten, logged: day.logged)
+        }
+    }
+
+    private func rows(_ plate: Plate) -> some View {
+        let largest = max(1, plate.items.compactMap(Plate.calories).max() ?? 1)
+        return ForEach(plate.items.indices, id: \.self) { index in
+            let item = plate.items[index]
+            let calories = Plate.calories(item)
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 4))
+            VStack(alignment: .leading, spacing: 6) {
+                layout {
+                    Button { session.selected = session.selected == index ? nil : index } label: {
+                        VStack(alignment: .leading) {
+                            Text(item.name).multilineTextAlignment(.leading)
+                            Text((calories.map { "\($0) kcal" } ?? "Not counted") + (item.usual ? " · your usual amount" : ""))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityHint("Shows its numbers and other foods")
+                    HStack(spacing: 4) {
+                        step("minus", index, -1, "Less \(item.name)")
+                        Text("\(item.grams) g").monospacedDigit().frame(minWidth: 56)
+                        step("plus", index, 1, "More \(item.name)")
+                    }
+                }
+                GeometryReader { area in
+                    let width = area.size.width * Double(calories ?? 0) / Double(largest)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.15)).frame(width: width)
+                        Capsule().fill(Color.primary.opacity(0.6)).frame(width: width * min(1, plate.share))
+                    }
+                }.frame(height: 3).accessibilityHidden(true)
+                if session.selected == index { details(index, item) }
+            }
+        }
+    }
+
+    private func step(_ icon: String, _ index: Int, _ direction: Int, _ label: String) -> some View {
+        Button { session.step(index, direction) } label: {
+            Image(systemName: icon).frame(width: 44, height: 44).background(Color.primary.opacity(0.08), in: Circle())
+        }.buttonStyle(.plain).buttonRepeatBehavior(.enabled).accessibilityLabel(label)
+    }
+
+    @ViewBuilder private func details(_ index: Int, _ item: MealItem) -> some View {
+        if let portion = item.food?.per100g.portion(grams: Double(item.grams)) {
+            Text("Protein \(grams(portion.protein)) · carbs \(grams(portion.carbs)) · fat \(grams(portion.fat))")
+                .font(.caption)
+            if let food = item.food { Text("Counted as \(food.name)").font(.caption).foregroundStyle(.secondary) }
+        }
+        ForEach(meals.close(to: item)) { food in
+            Button(food.name) { session.count(index, as: food) }.frame(minHeight: 44)
+        }
+        Button("Take it out", role: .destructive) { session.takeOut(index) }.frame(minHeight: 44)
+        Text("Or say what it is instead in the field below.").font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func grams(_ value: Double?) -> String { value.map { "\(Int($0.rounded())) g" } ?? "unknown" }
+
+    @ViewBuilder private func hidden(_ plate: Plate) -> some View {
+        let maybe = meals.store?.snapshot.maybeHidden(in: plate) ?? []
+        if !maybe.isEmpty {
+            Text("Anything hiding under there? Meals like this also had:")
+            ForEach(maybe, id: \.name) { item in
+                Button { session.add(item) } label: {
+                    Text("\(item.name) · \(item.grams) g").padding(.horizontal, 14).frame(minHeight: 44)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                }.buttonStyle(.plain).accessibilityLabel("Add \(item.name), \(item.grams) grams")
+            }
+        }
+    }
+
+    @ViewBuilder private var history: some View {
+        if let versions = session.entry?.meal, versions.count > 1 || session.changed {
+            Divider()
+            Text("Changes").font(.subheadline)
+            ForEach(Array(zip(versions, versions.dropFirst()).enumerated()), id: \.offset) { _, pair in
+                VStack(alignment: .leading) {
+                    Text("\(pair.1.makerID == Meals.person ? "You" : "An agent") · \(pair.1.time.formatted(.dateTime.day().month().hour().minute()))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(Plate.changes(from: pair.0.plate, to: pair.1.plate).joined(separator: "\n")).font(.callout)
+                }
+            }
+            if session.changed, let saved = versions.last?.plate, let plate = session.plate {
+                Text("Not saved yet").font(.caption).foregroundStyle(.secondary)
+                Text(Plate.changes(from: saved, to: plate).joined(separator: "\n")).font(.callout)
+            }
+            Button("Undo last change") { session.undo() }.frame(minHeight: 44)
+        }
+    }
+
+    @ViewBuilder private func actions(_ plate: Plate?) -> some View {
+        if let entry = session.entry, let plate, !plate.items.isEmpty {
+            Button("Log this again") { session.logAgain() }.frame(minHeight: 44)
+            if !entry.photos.isEmpty {
+                Button("Read the photo again") {
+                    session.save()
+                    if let id = meals.readAgain(entry) { opened(.draft(id)) }
+                }.frame(minHeight: 44)
+            }
+        }
+        if let reading = session.reading {
+            Button("Remove this draft", role: .destructive) {
+                if meals.change({ try $0.remove(reading) }) { done() }
+            }.frame(minHeight: 44)
+        }
+    }
+}
+
+/// The dial and Log, fixed at the foot of the meal card.
+struct MealFoot: View {
+    let session: MealSession
+    let done: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let plate = session.plate
+        let share = Binding(get: { session.plate?.share ?? 1 }, set: { value in
+            guard var plate = session.plate else { return }
+            plate.share = value
+            session.set(plate)
+        })
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+        layout {
+            if plate != nil { Dial(share: share) }
+            Button { if session.log() { done() } } label: {
+                Text(title).frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(.black).background(accent, in: Capsule())
+            }.disabled(plate?.items.isEmpty ?? true).opacity(plate?.items.isEmpty ?? true ? 0.4 : 1)
+        }
+        // Larger than this, the foot would leave the food list no room.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .padding(.horizontal).padding(.vertical, 8)
+    }
+
+    private var title: String {
+        if session.entry != nil { return session.changed ? "Save" : "Done" }
+        return session.reading?.replaces == nil ? "Log" : "Replace"
+    }
+}
+
+/// How much was eaten, turned like a camera's aperture ring.
+private struct Dial: View {
+    @Binding var share: Double
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var position: Double?
+    @State private var turning = false
+    private let tick = 28.0
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                HStack(spacing: 4) {
+                    Button { turn(-1) } label: { Image(systemName: "minus").frame(width: 44, height: 44) }
+                    Text(Plate.shareText(share)).monospacedDigit().lineLimit(1).fixedSize()
+                    Button { turn(1) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
+                }
+            } else {
+                VStack(spacing: 2) {
+                    Text("You ate \(Plate.shareText(share))").font(.subheadline).monospacedDigit()
+                    GeometryReader { area in
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 0) {
+                                ForEach(Plate.shares, id: \.self) { value in
+                                    let marked = value == 1 || value == value.rounded() || value == 0.5
+                                    VStack(spacing: 2) {
+                                        Capsule().frame(width: 2, height: marked ? 18 : 10).frame(height: 18, alignment: .bottom)
+                                        Text(marked ? Plate.shareText(value) : " ").font(.system(size: 10)).fixedSize()
+                                    }.frame(width: tick).foregroundStyle(.secondary).contentShape(Rectangle())
+                                        .onTapGesture { share = value }
+                                }
+                            }.scrollTargetLayout()
+                        }
+                        .scrollIndicators(.hidden)
+                        .contentMargins(.horizontal, max(0, (area.size.width - tick) / 2), for: .scrollContent)
+                        .scrollTargetBehavior(.viewAligned)
+                        .scrollPosition(id: $position, anchor: .center)
+                        .onScrollPhaseChange { _, phase in turning = phase != .idle }
+                        .overlay(alignment: .top) { Capsule().fill(.primary).frame(width: 3, height: 22).allowsHitTesting(false) }
+                    }.frame(height: 36)
+                }
+            }
+        }
+        // Only a finger moves the share; laying the ring out must not.
+        .onChange(of: position) { _, value in if turning, let value { share = value } }
+        .onChange(of: share) { _, value in if !turning { position = value } }
+        .onAppear { position = share }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("How much did you eat?")
+        .accessibilityValue(Plate.shareText(share))
+        .accessibilityAdjustableAction { turn($0 == .increment ? 1 : -1) }
+    }
+
+    private func turn(_ direction: Int) {
+        let index = Plate.shares.firstIndex(of: share) ?? 9
+        share = Plate.shares[min(max(index + direction, 0), Plate.shares.count - 1)]
+    }
+}
+
+/// Meals that wait on Home. None of them is counted.
+struct DraftList: View {
+    let meals: Meals
+    let open: (UUID) -> Void
+
+    var body: some View {
+        if let queue = meals.queue, !queue.readings.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Waiting for you · not counted").font(.subheadline)
+                ForEach(queue.readings.reversed()) { reading in
+                    Button { open(reading.id) } label: {
+                        HStack {
+                            if reading.isPhoto { Thumbnail(url: queue.photo(reading)) }
+                            VStack(alignment: .leading) {
+                                Text(meals.plate(reading)?.title ?? reading.words ?? "Meal photo").lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Text(reading.eaten.formatted(.dateTime.weekday().hour().minute())
+                                     + (reading.failed ? " · could not be read" : reading.waiting ? " · not read yet" : ""))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }.padding().frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
+        }
+    }
+}
+
+private struct StoredPhoto: View {
+    let url: URL
+    let side: CGFloat
+    @State private var image: UIImage?
+
+    var body: some View {
+        Color.gray.opacity(0.2)
+            .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+            .clipped()
+            .task(id: url) {
+                image = await UIImage(contentsOfFile: url.path)?.byPreparingThumbnail(ofSize: CGSize(width: side, height: side))
+            }
+    }
+}
+
+private struct Thumbnail: View {
+    let url: URL
+    var body: some View {
+        StoredPhoto(url: url, side: 132).frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
+    }
+}
+
+struct DiaryList: View {
+    let meals: Meals
+    let open: (UUID) -> Void
+
+    var body: some View {
+        let entries = (meals.store?.snapshot.entries ?? []).filter { $0.kind == "meal" }.sorted { $0.time > $1.time }
+        let days = Dictionary(grouping: entries) { Calendar.current.startOfDay(for: $0.time) }
+        if !meals.connected { Text("This diary contains invented data.").font(.caption).foregroundStyle(.secondary) }
+        if entries.isEmpty { Text("No meals yet.").foregroundStyle(.secondary) }
+        ForEach(days.keys.sorted(by: >), id: \.self) { day in
+            let meals = days[day] ?? []
+            VStack(alignment: .leading, spacing: 2) {
+                Text(day, format: .dateTime.weekday(.wide).day().month()).font(.headline)
+                Text("\(total("kcal", meals)) kcal · \(total("protein", meals)) g protein · \(total("carbs", meals)) g carbs · \(total("fat", meals)) g fat")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+            ForEach(meals) { entry in row(entry) }
+        }
+        if !entries.isEmpty { Text(FoodCredit.table).font(.caption2).foregroundStyle(.secondary) }
+    }
+
+    private func total(_ key: String, _ entries: [Entry]) -> Int {
+        Int(entries.reduce(0) { $0 + ($1.values[key] ?? 0) })
+    }
+
+    private func row(_ entry: Entry) -> some View {
+        Button { open(entry.id) } label: {
+            HStack {
+                if let photo = entry.photos.last { Thumbnail(url: meals.photo(photo)) }
+                VStack(alignment: .leading) {
+                    Text(entry.meal?.last?.plate.title ?? entry.words).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(entry.time, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("\(Int(entry.values["kcal"] ?? 0)) kcal").font(.callout).monospacedDigit()
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}

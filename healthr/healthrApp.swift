@@ -15,21 +15,20 @@ struct HomeFrame: View {
     @State private var flow = DemoFlow()
     @State private var words = ""
     @StateObject private var speech = SpeechInput()
-    @State private var meal = DemoMeal()
+    @State private var meal = MealSession()
+    @StateObject private var camera = Camera()
+    @State private var holding = false
+    @State private var logged: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blink = false
-    @State private var store = LocalStore()
     @State private var goalDraft = GoalDraft()
     @State private var goalAnswers = 0
-    @State private var openedMeal: UUID?
     @State private var storageError: String?
     @State private var meals = Meals.shared
     @State private var hermesAddress = ""
     @State private var hermesKey = ""
     @ScaledMetric(relativeTo: .largeTitle) private var headlineSize = 32.0
     @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 54.0
-    private let areaID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
-    private let makerID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
 
     init() {
         #if DEBUG
@@ -62,19 +61,24 @@ struct HomeFrame: View {
             }
             .background(background)
             .tint(.primary)
+            #if DEBUG
+            // Opens what a typed sentence opens, for checks that cannot type.
             .onAppear {
-                loadStore()
-                #if DEBUG
-                // Opens what a typed sentence opens, for checks that cannot type.
                 let arguments = ProcessInfo.processInfo.arguments
                 if let index = arguments.firstIndex(of: "-demo-words"), arguments.indices.contains(index + 1) {
                     words = arguments[index + 1]
                     send()
                 }
-                #endif
             }
+            #endif
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active { speech.end() }
+                if phase != .active { speech.end(); meal.save() }
+            }
+            // The Action button's shortcut.
+            .onChange(of: GrabRequest.shared.pending, initial: true) { _, pending in
+                guard pending else { return }
+                GrabRequest.shared.pending = false
+                if current != .camera { open(.camera) }
             }
             // Meals that waited for Hermes are read when the app is in front, and again each minute.
             .task(id: scenePhase) {
@@ -111,7 +115,7 @@ struct HomeFrame: View {
     private var home: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("DEMO · INVENTED DATA").font(.caption).foregroundStyle(.secondary)
+                if !meals.connected { Text("DEMO · INVENTED DATA").font(.caption).foregroundStyle(.secondary) }
                 Text(daySentence(goal: todaysGoal, eaten: eatenToday)).font(.system(size: headlineSize, weight: .light))
                 Button { goalDraft = GoalDraft(); open(.goal) } label: {
                     GoalBand(goal: todaysGoal, eaten: eatenToday)
@@ -119,15 +123,16 @@ struct HomeFrame: View {
                         .background(panel, in: RoundedRectangle(cornerRadius: 24))
                 }.buttonStyle(.plain)
                 Text("Today’s meals").font(.subheadline)
-                let today = store.snapshot.meals(on: Date())
+                let today = meals.store?.snapshot.meals(on: Date()) ?? []
                 if today.isEmpty { Text("Nothing logged yet.").foregroundStyle(.secondary) }
                 ForEach(today) { entry in
-                    Button { show(entry) } label: { MealRow(meal: entry) }.buttonStyle(.plain)
+                    Button { show(.logged(entry.id)) } label: { MealRow(meal: entry) }.buttonStyle(.plain)
                 }
                 FoodNumbers(eaten: eatenToday)
-                if let change = store.changes.last, Date().timeIntervalSince(change.time) <= 30 * 24 * 60 * 60 {
-                    Button("Undo last demo change", action: undoChange)
+                if meals.lastLog != nil {
+                    Button("Undo last log", action: meals.undoLog).frame(minHeight: 44)
                 }
+                DraftList(meals: meals) { show(.draft($0)) }
                 HStack {
                     Button("Diary") { open(.diary) }
                     Spacer()
@@ -166,7 +171,7 @@ struct HomeFrame: View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
                 Button { open(.profile) } label: { face }.accessibilityLabel("Open Pip’s profile")
-                TextField("Ask or tell Pip", text: $words)
+                TextField(current == .meal ? (meal.selected == nil ? "Add or correct" : "What is it instead?") : "Ask or tell Pip", text: $words)
                     .submitLabel(.send)
                     .onSubmit(send)
                 Button { speech.toggle() } label: {
@@ -177,64 +182,99 @@ struct HomeFrame: View {
             }
             .padding(.horizontal, 8).frame(height: 60)
             .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-            Button("Grab") { open(.camera) }
+            Text("Grab")
                 .fontWeight(.semibold).foregroundStyle(.black)
                 .padding(.horizontal, 18).frame(height: 60)
                 .background(accent, in: Capsule())
+                .contentShape(Capsule())
+                .onTapGesture(perform: grab)
+                .onLongPressGesture(minimumDuration: 0.4) {
+                    holding = true
+                    speech.toggle()
+                } onPressingChanged: { pressing in
+                    guard !pressing, holding else { return }
+                    holding = false
+                    speech.finish(send)
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, grab)
+                .accessibilityAction(named: speech.listening ? "Stop speaking" : "Speak your meal") {
+                    if speech.listening { speech.finish(send) } else { speech.toggle() }
+                }
         }.padding(.horizontal, 10).padding(.vertical, 8).background(background)
     }
 
-    private func open(_ card: DemoCard) { flow.open(card) }
-    private func close() { flow.close() }
+    private func open(_ card: DemoCard) {
+        if card == .camera { logged = nil }
+        flow.open(card)
+    }
+    /// Leaves the meal card for the diary it was opened from, or else for Home.
+    private func finishMeal() {
+        if flow.stack.contains(.diary) { flow.close() } else { flow.finish() }
+    }
+    private func close() {
+        if current == .meal { meal.save() }
+        flow.close()
+    }
     private func send() {
         let sentence = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sentence.isEmpty else { return }
         speech.end()
-        let reply = GoalRules.read(sentence, current: todaysGoal, asking: current == .goal)
-        if let draft = GoalDraft(reply, words: sentence) {
+        if current == .meal {
+            Task { if await meal.say(sentence), words.trimmingCharacters(in: .whitespacesAndNewlines) == sentence { words = "" } }
+        } else if let draft = GoalDraft(GoalRules.read(sentence, current: todaysGoal, asking: current == .goal), words: sentence) {
             goalDraft = draft
             goalAnswers += 1
             words = ""
             if current != .goal { open(.goal) }
-            return
+        } else if let id = meals.add(words: sentence) {
+            words = ""
+            show(.draft(id))
         }
-        if meals.add(words: sentence) { words = "" }
-        showReadings()
     }
 
-    private var todaysGoal: Macros? { store.snapshot.goal(on: Date()).map { Macros(values: $0.values) } }
-    private var eatenToday: Macros { store.snapshot.eaten(on: Date()) }
-
-    private func show(_ entry: Entry) {
-        openedMeal = entry.id
-        open(.logged)
-    }
+    private var todaysGoal: Macros? { meals.store?.snapshot.goal(on: Date()).map { Macros(values: $0.values) } }
+    private var eatenToday: Macros { meals.store?.snapshot.eaten(on: Date()) ?? Macros() }
 
     private func setGoal() {
         guard let split = goalDraft.split else { return close() }
-        var id: UUID?
-        if commit({ id = $0.setGoal(split, area: areaID, maker: makerID) }) {
+        if let id = meals.setGoal(split) {
             goalDraft = GoalDraft()
             goalDraft.setID = id
             goalAnswers += 1
+        } else {
+            storageError = meals.problem
         }
     }
 
     private func undoGoal() {
         guard let id = goalDraft.setID else { return }
-        if commit({ $0.removeGoal(id) }) { goalDraft = GoalDraft() }
+        if meals.save({ $0.removeGoal(id) }) { goalDraft = GoalDraft() } else { storageError = meals.problem }
     }
 
     private func logAsFood(_ sentence: String) {
-        if meals.add(words: sentence) {
-            goalDraft = GoalDraft()
-            close()
-            showReadings()
-        }
+        guard let id = meals.add(words: sentence) else { return storageError = meals.problem }
+        goalDraft = GoalDraft()
+        close()
+        show(.draft(id))
     }
 
-    private func showReadings() {
-        if current != .reading { open(.reading) }
+    private func show(_ target: MealSession.Target) {
+        meal.open(target)
+        // One meal card at a time, so closing it leads back to Home or the diary.
+        flow.stack.removeAll { $0 == .meal || $0 == .camera }
+        open(.meal)
+    }
+
+    private func grab() {
+        guard current == .camera else { return open(.camera) }
+        if !meals.connected { takeSample() }
+        else if Camera.available { camera.capture() }
+    }
+
+    private func takeSample() {
+        var id: UUID?
+        if meals.change({ id = try $0.add(photo: Meals.sample) }), let id { show(.draft(id)) }
     }
 
     private func card(_ card: DemoCard) -> some View {
@@ -254,18 +294,14 @@ struct HomeFrame: View {
             .id(card == .goal ? goalAnswers : 0)
             Divider()
             if card == .meal {
-                VStack {
-                    Text("How much did you eat? \(meal.amount, specifier: "%.1f")×").font(.subheadline)
-                    Slider(value: $meal.amountIndex, in: 0...Double(meal.shares.count - 1), step: 1)
-                        .accessibilityLabel("How much did you eat?")
-                        .accessibilityValue("\(meal.amount, specifier: "%.1f") times")
-                }.padding(.horizontal).padding(.top, 8)
+                MealFoot(session: meal, done: finishMeal)
+            } else {
+                Button(actionTitle(card)) { action(card) }
+                    .frame(maxWidth: .infinity).frame(minHeight: 52)
+                    .foregroundStyle(background)
+                    .background(Color.primary, in: Capsule())
+                    .padding()
             }
-            Button(card == .meal ? "Log" : actionTitle(card)) { action(card) }
-                .frame(maxWidth: .infinity).frame(minHeight: 52)
-                .foregroundStyle(card == .meal ? .black : background)
-                .background(card == .meal ? accent : Color.primary, in: Capsule())
-                .padding()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(panel, in: RoundedRectangle(cornerRadius: 30))
@@ -275,45 +311,9 @@ struct HomeFrame: View {
     @ViewBuilder private func cardBody(_ card: DemoCard) -> some View {
         switch card {
         case .camera:
-            if meals.connected {
-                MealPhotoPicker(meals: meals, added: showReadings).font(.title2)
-                Text("Your Hermes lists the foods and grams.").foregroundStyle(.secondary)
-            } else {
-                demoPlate
-                Text("Demo camera").font(.system(size: headlineSize, weight: .light))
-                Text("Take a sample meal to explore the frame. No camera or photo is used.").foregroundStyle(.secondary)
-                Button("Read a sample photo with the made-up host") {
-                    if meals.change({ try $0.add(photo: Meals.sample) }) { showReadings() }
-                }
-            }
+            cameraCard
         case .meal:
-            demoPlate.overlay(alignment: .bottomLeading) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("\(meal.calories)").font(.system(size: numberSize, weight: .light)).monospacedDigit()
-                    Text("kcal").font(.caption)
-                }.padding(.horizontal, 12).padding(.vertical, 4)
-                    .foregroundStyle(.white).background(.black.opacity(0.8), in: Capsule())
-                    .padding(10)
-            }
-            Text("Sample meal").font(.system(size: headlineSize, weight: .light))
-            Text("Invented example · not counted until you log it").font(.caption).foregroundStyle(.secondary)
-            PlateLines(plate: meal.macros, goal: todaysGoal, eaten: eatenToday, logged: false)
-            ForEach(meal.rows.indices, id: \.self) { i in
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(meal.rows[i].0)
-                        Text("\(meal.rowCalories(meal.rows[i])) kcal").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 4)
-                    Button("−") { meal.adjust(i, direction: -1) }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("Decrease \(meal.rows[i].0)")
-                    Text("\(meal.rows[i].1) g").monospacedDigit()
-                    Button("+") { meal.adjust(i, direction: 1) }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("Increase \(meal.rows[i].0)")
-                }.padding(.vertical, 8)
-            }
-            Text("What might be missing?")
-            if !meal.rows.contains(where: { $0.0 == "Yogurt" }) {
-                Button("Add yogurt · 100 g") { meal.rows.append(("Yogurt", 100)) }
-            }
+            MealCard(session: meal, opened: show, done: finishMeal)
         case .answer:
             if !words.isEmpty { Text(words).padding().background(accent, in: RoundedRectangle(cornerRadius: 18)) }
             Text("This is an offline demo. Pip is a made-up host.").font(.system(size: 22, weight: .light))
@@ -330,34 +330,64 @@ struct HomeFrame: View {
             HStack { face; Text("Pip").font(.system(size: headlineSize, weight: .light)) }
             Text(meals.connected ? "Meals are read by your Hermes" : "Made-up host · offline demo").foregroundStyle(.secondary)
             Button("Your Hermes") { open(.hermes) }
-            Button("Meals to check") { open(.reading) }
             Button("Chats") { open(.chats) }
             Text("Model, rights, routines and skills")
         case .hermes:
             HermesSetup(meals: meals, address: $hermesAddress, key: $hermesKey)
-        case .reading:
-            ReadingList(meals: meals)
         case .chats:
             Text("Your conversations will appear here.").foregroundStyle(.secondary)
         case .diary:
-            if store.snapshot.entries.isEmpty {
-                Text("No demo entries yet.").foregroundStyle(.secondary)
-            }
-            ForEach(store.snapshot.entries) { entry in
-                Text(entry.time, format: .dateTime.weekday().day().month()).font(.caption).foregroundStyle(.secondary)
-                Button { show(entry) } label: { MealRow(meal: entry) }.buttonStyle(.plain)
-            }
-            Text("This diary contains invented data.").foregroundStyle(.secondary)
+            DiaryList(meals: meals) { show(.logged($0)) }
         case .goal:
-            GoalCard(goal: store.snapshot.goal(on: Date()), eaten: eatenToday, draft: $goalDraft,
-                     insight: store.snapshot.cards.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
-        case .logged:
-            if let entry = store.snapshot.entries.first(where: { $0.id == openedMeal }) {
-                MealRow(meal: entry)
-                PlateLines(plate: Macros(values: entry.values), goal: store.snapshot.goal(on: entry.time).map { Macros(values: $0.values) },
-                           eaten: store.snapshot.eaten(on: entry.time), logged: true)
-            } else {
-                Text("This meal is no longer in the diary.")
+            GoalCard(goal: meals.store?.snapshot.goal(on: Date()), eaten: eatenToday, draft: $goalDraft,
+                     insight: meals.store?.snapshot.cards.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
+        }
+    }
+
+    @ViewBuilder private var cameraCard: some View {
+        if let id = logged, let entry = meals.store?.snapshot.entries.first(where: { $0.id == id }) {
+            HStack {
+                Text("Logged \(Int(entry.values["kcal"] ?? 0)) kcal.")
+                Spacer()
+                Button("Undo") { meals.save { $0.remove(entry: id) } }.frame(minWidth: 44, minHeight: 44)
+            }.padding(.horizontal).background(background, in: Capsule())
+        }
+        if !meals.connected {
+            demoPlate
+            Text("Demo camera").font(.system(size: headlineSize, weight: .light))
+            Text("Take a sample meal to explore. No camera or photo of yours is used.").foregroundStyle(.secondary)
+        } else if Camera.available {
+            CameraView(session: camera.session)
+                .frame(height: 260).clipShape(RoundedRectangle(cornerRadius: 22))
+                .accessibilityLabel("Camera. A barcode in view is read by itself.")
+                .onAppear {
+                    camera.photo = { data in
+                        var id: UUID?
+                        if meals.change({ id = try $0.add(photo: data) }), let id { show(.draft(id)) }
+                    }
+                    camera.failed = { meals.problem = $0.localizedDescription }
+                    camera.barcode = { code in
+                        Task { if let id = await meals.scan(code), current == .camera { show(.draft(id)) } }
+                    }
+                    camera.start()
+                }
+                .onDisappear { camera.stop() }
+            if camera.denied { Text("Camera access is off. Allow it in Settings, or choose a photo.") }
+        }
+        if meals.connected { MealPhotoPicker(meals: meals) { show(.draft($0)) }.frame(minHeight: 44) }
+        if let problem = meals.problem { Text(problem) }
+        let usual = meals.store?.snapshot.usualMeals ?? []
+        if !usual.isEmpty {
+            Text("Your usual meals, one tap logs one").font(.subheadline)
+            ForEach(usual) { item in
+                Button { logged = meals.logAgain(item.plate) } label: {
+                    HStack {
+                        Text(item.plate.title).multilineTextAlignment(.leading)
+                        Spacer()
+                        Text("\(Int(item.plate.values["kcal"] ?? 0)) kcal").font(.callout).monospacedDigit()
+                    }.padding(.horizontal, 14).frame(minHeight: 52)
+                        .background(background, in: RoundedRectangle(cornerRadius: 18))
+                }.buttonStyle(.plain)
             }
         }
     }
@@ -375,7 +405,7 @@ struct HomeFrame: View {
 
     private func actionTitle(_ card: DemoCard) -> String {
         switch card {
-        case .camera: return meals.connected ? "Done" : "Take sample"
+        case .camera: return !meals.connected ? "Take sample" : Camera.available ? "Take photo" : "Done"
         case .profile: return "Open chats"
         case .hermes: return meals.connected ? "Done" : "Connect"
         case .goal: return goalDraft.split == nil ? "Done" : "Set this goal"
@@ -384,10 +414,8 @@ struct HomeFrame: View {
     }
     private func action(_ card: DemoCard) {
         switch card {
-        case .camera:
-            if meals.connected { close() } else { open(.meal) }
+        case .camera: if meals.connected && !Camera.available { close() } else { grab() }
         case .profile: open(.chats)
-        case .meal: saveMeal()
         case .goal: setGoal()
         case .hermes:
             if meals.connected { close() } else { connect() }
@@ -404,56 +432,6 @@ struct HomeFrame: View {
             }
         }
     }
-
-    private var storeURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("demo.json")
-    }
-
-    private var demoArea: Area { Area(id: areaID, name: "Demo", color: "pink", kinds: ["meal"]) }
-
-    private func loadStore() {
-        do {
-            if FileManager.default.fileExists(atPath: storeURL.path) {
-                store = try LocalStore.load(from: storeURL)
-            } else {
-                store = .demo(area: demoArea, maker: makerID)
-            }
-        } catch { storageError = error.localizedDescription }
-    }
-
-    /// Shows a change only once it is on disk.
-    @discardableResult
-    private func commit(_ edit: (inout LocalStore) -> Void) -> Bool {
-        var next = store
-        edit(&next)
-        do {
-            try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try next.save(to: storeURL)
-            store = next
-            return true
-        } catch {
-            storageError = error.localizedDescription
-            return false
-        }
-    }
-
-    private func undoChange() {
-        commit { $0.undo() }
-    }
-
-    private func saveMeal() {
-        let saved = commit { store in
-            store.update { snapshot in
-                if !snapshot.areas.contains(where: { $0.id == areaID }) { snapshot.areas.append(demoArea) }
-                var values = Dictionary(meal.rows.map { ($0.0, Double($0.1) * meal.amount) }, uniquingKeysWith: +)
-                values.merge(meal.macros.values) { $1 }
-                snapshot.entries.append(Entry(id: UUID(), areaID: areaID, time: Date(), kind: "meal", values: values,
-                                              words: "Sample meal", photos: [], makerID: makerID, earlierVersionID: nil))
-            }
-        }
-        if saved { flow.finish() }
-    }
 }
 
 @MainActor
@@ -467,6 +445,7 @@ final class SpeechInput: ObservableObject {
     private var tapInstalled = false
     private var sessionActive = false
     private var requestID = UUID()
+    private var finished: (() -> Void)?
 
     func toggle() {
         if listening { end(); return }
@@ -487,7 +466,20 @@ final class SpeechInput: ObservableObject {
         }
     }
 
+    /// Stops listening and calls `then` once the last words are in.
+    func finish(_ then: @escaping () -> Void) {
+        guard listening else { return end() }
+        finished = then
+        engine.stop()
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        request?.endAudio()
+    }
+
     func end() {
+        finished = nil
         requestID = UUID()
         if listening || sessionActive || tapInstalled { stop() }
     }
@@ -520,8 +512,12 @@ final class SpeechInput: ObservableObject {
                 DispatchQueue.main.async {
                     guard self.listening else { return }
                     if let result { self.transcript = result.bestTranscription.formattedString }
-                    if failure != nil || result?.isFinal == true { self.stop() }
+                    guard failure != nil || result?.isFinal == true else { return }
+                    let finished = self.finished
+                    self.finished = nil
+                    self.stop()
                     if failure != nil { self.error = "Speech could not be recognized. You can type instead." }
+                    else { finished?() }
                 }
             }
         } catch {
