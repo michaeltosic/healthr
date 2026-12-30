@@ -1,5 +1,6 @@
 import unittest
-from check_content import findings
+from pathlib import Path
+from check_content import findings, reviewed
 
 
 class ContentCheckTests(unittest.TestCase):
@@ -21,6 +22,14 @@ class ContentCheckTests(unittest.TestCase):
 
     def test_invented_demo_text_is_allowed(self):
         self.assertEqual(findings('A sample garden has 12 plants.'), [])
+
+    def test_only_the_reviewed_bytes_of_the_sample_photo_pass(self):
+        # The reader reads a bundled open sample photo; no other binary may slip in with it.
+        path = Path("healthr/SampleMeal.jpg")
+        data = (Path(__file__).parent.parent / path).read_bytes()
+        self.assertTrue(reviewed(path, data))
+        self.assertFalse(reviewed(path, data + b"changed"))
+        self.assertFalse(reviewed(Path("healthr/Other.jpg"), data))
 
 
 if __name__ == "__main__":
