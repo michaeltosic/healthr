@@ -81,6 +81,8 @@ struct HomeFrame: View {
                 card(current).padding(.horizontal, 8).padding(.top, 8)
             }
         }
+        // Without a card the iPad column is empty; it must still hold the dock at the bottom.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 
     private var home: some View {
