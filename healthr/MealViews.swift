@@ -16,6 +16,7 @@ final class MealSession {
     private(set) var working = false
     /// The entry "Log this again" just made, which can still be taken back.
     private(set) var again: UUID?
+    private(set) var history = AdviceHistory()
 
     var reading: Reading? {
         guard case .draft(let id) = target else { return nil }
@@ -37,12 +38,37 @@ final class MealSession {
 
     var changed: Bool { edited != nil }
 
+    /// Only a draft about to be eaten has advice, and only once there is a goal.
+    var advice: Advice? {
+        guard let reading, reading.isBeforeEating(now: Date()), let plate, let snapshot = meals.store?.snapshot,
+              let goal = snapshot.goal(on: reading.eaten) else { return nil }
+        return Advice(plate: plate, goal: Macros(values: goal.values), eaten: snapshot.eaten(on: reading.eaten),
+                      meals: snapshot.mealsToCome(at: reading.eaten), memory: snapshot.foodMemory ?? FoodMemory(),
+                      food: meals.food(id:))
+    }
+
+    func take(_ suggestion: Suggestion) {
+        guard let plate else { return }
+        set(history.press(suggestion, on: plate))
+        selected = nil
+        note = nil
+        AccessibilityNotification.Announcement(suggestion.done).post()
+    }
+
+    func undoAdvice() {
+        guard let plate else { return }
+        set(history.undo(plate))
+        selected = nil
+        AccessibilityNotification.Announcement("Undone.").post()
+    }
+
     func open(_ next: Target) {
         save()
         target = next
         selected = nil
         note = nil
         again = nil
+        history = AdviceHistory()
     }
 
     func logAgain() {
@@ -231,6 +257,7 @@ struct MealCard: View {
             if let note = session.note { Text(note).font(.callout).foregroundStyle(.secondary) }
             if session.working { ProgressView("Reading your words…") }
             hidden(plate)
+            advice(plate)
             against(plate)
         } else if let reading = session.reading {
             if reading.failed {
@@ -407,6 +434,35 @@ struct MealCard: View {
                     Text("\(item.name) · \(item.grams) g").padding(.horizontal, 14).frame(minHeight: 44)
                         .background(Color.primary.opacity(0.08), in: Capsule())
                 }.buttonStyle(.plain).accessibilityLabel("Add \(item.name), \(item.grams) grams")
+            }
+        }
+    }
+
+    @ViewBuilder private func advice(_ plate: Plate) -> some View {
+        let advice = session.advice
+        let done = session.history.done(plate)
+        if advice != nil || done != nil {
+            if let advice { Text(advice.line) }
+            if let done {
+                HStack {
+                    Text(done).font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Undo") { session.undoAdvice() }.frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Undo: \(done)")
+                }
+            }
+            ForEach(advice?.suggestions ?? [], id: \.title) { suggestion in
+                Button { session.take(suggestion) } label: {
+                    VStack(alignment: .leading) {
+                        Text(suggestion.title)
+                        Text(suggestion.changes).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }
         }
     }

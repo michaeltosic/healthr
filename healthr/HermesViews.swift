@@ -196,6 +196,8 @@ final class Meals {
         table?.item(food, memory: memory, known: known) ?? MealItem(name: food.name, grams: food.grams)
     }
 
+    func food(id: String) -> FoodFacts? { table?.food(id: id) }
+
     func match(_ words: String) -> FoodMatch {
         table?.match(words, memory: memory, known: known) ?? .unknown(suggestions: [])
     }
