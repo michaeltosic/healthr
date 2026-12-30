@@ -73,6 +73,8 @@ struct Snapshot: Codable, Equatable {
     var agents: [Agent] = []
     // Optional so that stores saved before it existed still open.
     var foodMemory: FoodMemory?
+    /// True once Home's blocks were changed; until then Home shows the first set.
+    var homeSet: Bool?
 }
 
 /// What turns a list after a change back into the list before it.
@@ -116,6 +118,8 @@ struct SnapshotPatch: Codable, Equatable {
     var goals: ListPatch<Goal>?
     var agents: ListPatch<Agent>?
     var foodMemory: Memory?
+    struct Flag: Codable, Equatable { var value: Bool? }
+    var homeSet: Flag?
 
     init(from new: Snapshot, to old: Snapshot) {
         areas = ListPatch(from: new.areas, to: old.areas)
@@ -126,6 +130,7 @@ struct SnapshotPatch: Codable, Equatable {
         goals = ListPatch(from: new.goals, to: old.goals)
         agents = ListPatch(from: new.agents, to: old.agents)
         foodMemory = new.foodMemory == old.foodMemory ? nil : Memory(value: old.foodMemory)
+        homeSet = new.homeSet == old.homeSet ? nil : Flag(value: old.homeSet)
     }
 
     func apply(to snapshot: Snapshot) -> Snapshot {
@@ -138,6 +143,7 @@ struct SnapshotPatch: Codable, Equatable {
         if let goals { result.goals = goals.apply(to: result.goals) }
         if let agents { result.agents = agents.apply(to: result.agents) }
         if let foodMemory { result.foodMemory = foodMemory.value }
+        if let homeSet { result.homeSet = homeSet.value }
         return result
     }
 }

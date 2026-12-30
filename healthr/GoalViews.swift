@@ -79,32 +79,6 @@ struct MealRow: View {
     }
 }
 
-/// Today's food numbers as blocks.
-struct FoodNumbers: View {
-    let eaten: Macros
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack { blocks }
-            VStack { blocks }
-        }
-    }
-
-    private var blocks: some View {
-        ForEach([Macro.kcal, .protein], id: \.self) { part in
-            VStack(alignment: .leading) {
-                Text(part == .kcal ? "Calories" : part.title).font(.caption).foregroundStyle(.secondary)
-                Text(part.text(eaten[part])).font(.title).fontWeight(.light).monospacedDigit().foregroundStyle(part.color)
-                Text("eaten today").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
-            .accessibilityElement(children: .combine)
-        }
-    }
-}
-
 /// Each number of one plate against what is left of its day.
 /// `eaten` is the day without the plate before logging, and with it afterwards.
 struct PlateLines: View {

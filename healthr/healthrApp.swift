@@ -4,6 +4,16 @@ import AVFoundation
 
 @main
 struct HealthrApp: App {
+    // iOS starts the app in the background for new Apple Health data only if it listens from the launch.
+    init() {
+        Health.shared.diary = {
+            // Locked, the diary and the Hermes key cannot be read, and Meals must not start up without them.
+            guard UIApplication.shared.isProtectedDataAvailable, let snapshot = Meals.shared.store?.snapshot else { return nil }
+            return (snapshot, Meals.shared.connected)
+        }
+        Health.shared.observe()
+    }
+
     var body: some Scene {
         WindowGroup { HomeFrame() }
     }
@@ -27,6 +37,10 @@ struct HomeFrame: View {
     @State private var meals = Meals.shared
     @State private var hermesAddress = ""
     @State private var hermesKey = ""
+    @State private var health = Health.shared
+    @State private var shown = Metric.protein
+    @State private var numberFace = "today"
+    @State private var selectedBlock: UUID?
     @ScaledMetric(relativeTo: .largeTitle) private var headlineSize = 32.0
     @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 54.0
 
@@ -36,6 +50,11 @@ struct HomeFrame: View {
         if let index = arguments.firstIndex(of: "-demo-card"),
            arguments.indices.contains(index + 1), let card = DemoCard(rawValue: arguments[index + 1]) {
             _flow = State(initialValue: DemoFlow(stack: [card]))
+        }
+        if let index = arguments.firstIndex(of: "-demo-number"), arguments.indices.contains(index + 2),
+           let metric = Metric(rawValue: arguments[index + 1]) {
+            _shown = State(initialValue: metric)
+            _numberFace = State(initialValue: arguments[index + 2])
         }
         #endif
     }
@@ -64,6 +83,13 @@ struct HomeFrame: View {
             #if DEBUG
             // Opens what a typed sentence opens, for checks that cannot type.
             .onAppear {
+                #if targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-seed-health") {
+                    Task {
+                        do { try await health.seedSimulator() } catch { storageError = error.localizedDescription }
+                    }
+                }
+                #endif
                 let arguments = ProcessInfo.processInfo.arguments
                 if let index = arguments.firstIndex(of: "-demo-words"), arguments.indices.contains(index + 1) {
                     words = arguments[index + 1]
@@ -82,10 +108,20 @@ struct HomeFrame: View {
             }
             // Meals that waited for Hermes are read when the app is in front, and again each minute.
             .task(id: scenePhase) {
+                if scenePhase == .active {
+                    await health.refresh()
+                    await health.sync()
+                }
                 while scenePhase == .active && !Task.isCancelled {
                     await meals.readWaiting()
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }
+            }
+            // Apple Health follows a meal as soon as it is logged, corrected or taken back.
+            .onChange(of: meals.store?.snapshot.entries) { Task { await health.sync() } }
+            // A problem with Apple Health or the home store is told like any other.
+            .onChange(of: health.problem) { _, value in
+                if let value { storageError = value; health.problem = nil }
             }
             .onReceive(speech.$transcript) { value in
                 if !value.isEmpty { words = value }
@@ -104,7 +140,8 @@ struct HomeFrame: View {
         ZStack(alignment: .bottom) {
             if width != .regular { home }
             if let current {
-                if width != .regular { Color.black.opacity(0.3).ignoresSafeArea() }
+                // Home stays in reach while its blocks are edited.
+                if width != .regular && current != .blocks { Color.black.opacity(0.3).ignoresSafeArea() }
                 card(current).padding(.horizontal, 8).padding(.top, 8)
             }
         }
@@ -113,9 +150,19 @@ struct HomeFrame: View {
     }
 
     private var home: some View {
+        ScrollViewReader { scroll in
+            homeScroll
+                // The blocks being edited come into view above the Edit Home card.
+                .task(id: current == .blocks) { if current == .blocks { scroll.scrollTo("blocks", anchor: .top) } }
+        }
+    }
+
+    private var homeScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if !meals.connected { Text("DEMO · INVENTED DATA").font(.caption).foregroundStyle(.secondary) }
+                if !meals.connected {
+                    Text(health.reads.isEmpty ? "DEMO · INVENTED DATA" : "DEMO MEALS · INVENTED").font(.caption).foregroundStyle(.secondary)
+                }
                 Text(daySentence(goal: todaysGoal, eaten: eatenToday)).font(.system(size: headlineSize, weight: .light))
                 Button { goalDraft = GoalDraft(); open(.goal) } label: {
                     GoalBand(goal: todaysGoal, eaten: eatenToday)
@@ -128,7 +175,11 @@ struct HomeFrame: View {
                 ForEach(today) { entry in
                     Button { show(.logged(entry.id)) } label: { MealRow(meal: entry) }.buttonStyle(.plain)
                 }
-                FoodNumbers(eaten: eatenToday)
+                NumberBlocks(figures: figures, selected: current == .blocks ? selectedBlock : nil) { block in
+                    if current == .blocks { selectedBlock = block.id; return }
+                    guard let metric = block.number.flatMap(Metric.init(rawValue:)) else { return }
+                    showNumber(metric, block.face)
+                }.id("blocks")
                 if meals.lastLog != nil {
                     Button("Undo last log", action: meals.undoLog).frame(minHeight: 44)
                 }
@@ -136,7 +187,9 @@ struct HomeFrame: View {
                 HStack {
                     Button("Diary") { open(.diary) }
                     Spacer()
-                    Button("Edit Home") { open(.blocks) }
+                    Button("Apple Health") { open(.health) }
+                    Spacer()
+                    Button("Edit Home") { selectedBlock = nil; open(.blocks) }
                 }.foregroundStyle(.primary)
                 Button { open(.answer) } label: {
                     HStack(alignment: .top) {
@@ -150,7 +203,13 @@ struct HomeFrame: View {
                         .background(panel, in: RoundedRectangle(cornerRadius: 24))
                 }.buttonStyle(.plain)
             }.padding(18)
+                // Room to scroll the last block clear of the Edit Home card.
+                .padding(.bottom, current == .blocks && width != .regular ? 348 : 0)
         }
+        #if targetEnvironment(simulator)
+        // For pictures of the lower blocks, which checks without touch cannot scroll to.
+        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-home-bottom") ? .bottom : .top)
+        #endif
     }
 
     private var face: some View {
@@ -210,7 +269,7 @@ struct HomeFrame: View {
     }
     /// Leaves the meal card for the diary it was opened from, or else for Home.
     private func finishMeal() {
-        if flow.stack.contains(.diary) { flow.close() } else { flow.finish() }
+        if flow.stack.contains(.diary) || flow.stack.contains(.number) { flow.close() } else { flow.finish() }
     }
     private func close() {
         if current == .meal { meal.save() }
@@ -234,7 +293,17 @@ struct HomeFrame: View {
     }
 
     private var todaysGoal: Macros? { meals.store?.snapshot.goal(on: Date()).map { Macros(values: $0.values) } }
-    private var eatenToday: Macros { meals.store?.snapshot.eaten(on: Date()) ?? Macros() }
+    private var eatenToday: Macros { figures.food(on: Date()) ?? Macros() }
+    private var figures: Figures {
+        Figures(health: health.days, reads: health.reads, snapshot: meals.store?.snapshot ?? Snapshot(),
+                real: meals.connected, countsFrom: meals.connected ? health.countsFrom : nil)
+    }
+
+    private func showNumber(_ metric: Metric, _ face: String) {
+        shown = metric
+        numberFace = face
+        open(.number)
+    }
 
     private func setGoal() {
         guard let split = goalDraft.split else { return close() }
@@ -280,7 +349,7 @@ struct HomeFrame: View {
     private func card(_ card: DemoCard) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Text(card.rawValue.capitalized).font(.headline)
+                Text(cardTitle(card)).font(.headline)
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title2) }
                     .accessibilityLabel("Close card")
@@ -293,6 +362,7 @@ struct HomeFrame: View {
             // A new answer on the goal card shows from the top; a stepper press must not scroll.
             .id(card == .goal ? goalAnswers : 0)
             Divider()
+            if card == .number { FacePicker(face: $numberFace).padding(.horizontal).padding(.top, 8) }
             if card == .meal {
                 MealFoot(session: meal, done: finishMeal)
             } else {
@@ -303,7 +373,8 @@ struct HomeFrame: View {
                     .padding()
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Edit Home is a small card, so that Home shows above it.
+        .frame(maxWidth: .infinity, maxHeight: card == .blocks ? 340 : .infinity)
         .background(panel, in: RoundedRectangle(cornerRadius: 30))
         .clipShape(RoundedRectangle(cornerRadius: 30))
     }
@@ -317,19 +388,28 @@ struct HomeFrame: View {
         case .answer:
             if !words.isEmpty { Text(words).padding().background(accent, in: RoundedRectangle(cornerRadius: 18)) }
             Text("This is an offline demo. Pip is a made-up host.").font(.system(size: 22, weight: .light))
-            Button("Open a number") { open(.number) }
+            Button("Open a number") { showNumber(.protein, "today") }
         case .number:
-            Text("\(eatenToday.protein) g").font(.system(size: numberSize, weight: .light)).monospacedDigit().foregroundStyle(.pink)
-            Text("Protein eaten today").foregroundStyle(.secondary)
-            Text("Today     Trend     Pareto     Widget")
-            Button("Edit this block") { open(.blocks) }
+            NumberCard(metric: shown, face: numberFace, figures: figures,
+                       turnOn: { kind in Task { await health.turnOn(kind) } },
+                       setGoal: { value, gain in
+                           if !meals.save({ $0.setTarget(shown, value, gain: gain, area: Meals.food, maker: Meals.person) }) {
+                               storageError = meals.problem
+                           }
+                       },
+                       open: { show(.logged($0)) })
+                .id(shown)
         case .blocks:
-            Text("Build your Home").font(.system(size: 22, weight: .light))
-            Text("Blocks and widgets use the same description.").foregroundStyle(.secondary)
+            EditHomeCard(home: meals.store?.snapshot.home ?? Snapshot.firstHome, selected: $selectedBlock) { edit in
+                if !meals.save({ $0.update { $0.editHome(edit) } }) { storageError = meals.problem }
+            }
+        case .health:
+            HealthCard(health: health, connected: meals.connected)
         case .profile:
             HStack { face; Text("Pip").font(.system(size: headlineSize, weight: .light)) }
             Text(meals.connected ? "Meals are read by your Hermes" : "Made-up host · offline demo").foregroundStyle(.secondary)
             Button("Your Hermes") { open(.hermes) }
+            Button("Apple Health") { open(.health) }
             Button("Chats") { open(.chats) }
             Text("Model, rights, routines and skills")
         case .hermes:
@@ -401,6 +481,15 @@ struct HomeFrame: View {
                 ForEach(0..<3) { _ in Circle().fill(Color.pink.opacity(0.8)).frame(width: 20, height: 20) }
             }
         }.frame(height: 160).accessibilityLabel("Illustration of a sample meal")
+    }
+
+    private func cardTitle(_ card: DemoCard) -> String {
+        switch card {
+        case .number: return shown.title
+        case .blocks: return "Edit Home"
+        case .health: return "Apple Health"
+        default: return card.rawValue.capitalized
+        }
     }
 
     private func actionTitle(_ card: DemoCard) -> String {

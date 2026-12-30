@@ -1,6 +1,6 @@
 # healthr
 
-healthr is a SwiftUI app for iPhone and iPad that logs meals and works offline. Until a Hermes is connected it shows a demo with invented numbers, a made-up host and a sample meal. It does not yet connect to Apple Health or widgets.
+healthr is a SwiftUI app for iPhone and iPad that logs meals, shows your numbers and works offline. Until a Hermes is connected or Apple Health is read it shows a demo with invented numbers, a made-up host and a sample meal. It has no widgets yet.
 
 ## Logging a meal
 
@@ -19,6 +19,20 @@ The reminder switch on the goal card only keeps your choice: no reminders are se
 ## Before you eat
 
 Once you have a goal, a meal you are about to log says whether it fits. What this meal should carry is what is left of the goal today, shared by the meals still to come; those follow the times you usually eat, learned from the last two weeks, and are three a day until there are three days to learn from. A plate that fits says so. Otherwise up to three changes are offered: swap a food, leave one out or take half, or add one. One press changes the rows and the card undoes it. All of it is counted on the device from the food table, with no model and no connection, and you can log without taking any of it. A meal eaten more than two hours ago gets no advice.
+
+## Your numbers on Home
+
+Home shows protein, calories, sleep, bedtime, steps, weight and meals logged as blocks. A block opens as a card: today against its goal, with the meals behind a food number; the trend over 14 or 28 days, read by sliding; or a Pareto of the missed days by weekday (weight: the gain by month), largest first, with the running share and an 80% line. Only days that are over are counted, and a Pareto needs 7 of them. **Edit Home** moves, resizes, removes and adds blocks, and starting over can be undone. The food goal is the one said in words; other goals are set on their number's card.
+
+## Apple Health
+
+Nothing is read until you switch it on, one kind at a time: food, sleep, steps, weight or workouts. Blood pressure and the other vitals are never asked for, and workouts are only read. iOS does not say whether reading was refused; a refused kind reads as empty and Home says to check.
+
+**This app counts my food** starts off and needs your own diary, so a connected Hermes. Switched on, logged meals are saved to Apple Health from the first day that has no food from another app there, and follow later corrections and removals. A day's food comes from one source and is never a sum: another app's food in Apple Health before that day, your diary from it on. If reading food is refused, healthr cannot see another app's meals, so switch that app's writing off first.
+
+You also choose which numbers may go to a home store; all start off. No home store exists yet, so nothing is sent. A debug build in the simulator launched with `-seed-health` writes invented days into its Apple Health.
+
+The way meals are saved to Apple Health is adapted from [Health Nutrition](licenses/Health-Nutrition-NOTICE.txt) (Apache-2.0, `licenses/Health-Nutrition-Apache-2.0.txt`), and the syncing from macros (MIT, `licenses/macros-MIT.txt`).
 
 ## Reading meals with your Hermes
 
