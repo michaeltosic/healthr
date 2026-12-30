@@ -19,6 +19,9 @@ struct HomeFrame: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blink = false
     @State private var store = LocalStore()
+    @State private var goalDraft = GoalDraft()
+    @State private var goalAnswers = 0
+    @State private var openedMeal: UUID?
     @State private var storageError: String?
     @State private var meals = Meals.shared
     @State private var hermesAddress = ""
@@ -59,7 +62,17 @@ struct HomeFrame: View {
             }
             .background(background)
             .tint(.primary)
-            .onAppear(perform: loadStore)
+            .onAppear {
+                loadStore()
+                #if DEBUG
+                // Opens what a typed sentence opens, for checks that cannot type.
+                let arguments = ProcessInfo.processInfo.arguments
+                if let index = arguments.firstIndex(of: "-demo-words"), arguments.indices.contains(index + 1) {
+                    words = arguments[index + 1]
+                    send()
+                }
+                #endif
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { speech.end() }
             }
@@ -99,21 +112,19 @@ struct HomeFrame: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("DEMO · INVENTED DATA").font(.caption).foregroundStyle(.secondary)
-                Text("A little progress, every day.").font(.system(size: headlineSize, weight: .light))
-                Button { open(.number) } label: {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("Your goal").font(.subheadline)
-                            Spacer()
-                            Text("1,120 kcal left").font(.caption).foregroundStyle(.secondary)
-                        }
-                        ViewThatFits(in: .horizontal) {
-                            HStack { goalMetric("Protein", 42, 110, .pink); goalMetric("Carbs", 80, 240, .blue); goalMetric("Fat", 24, 55, .mint) }
-                            VStack { goalMetric("Protein", 42, 110, .pink); goalMetric("Carbs", 80, 240, .blue); goalMetric("Fat", 24, 55, .mint) }
-                        }
-                    }.padding().frame(maxWidth: .infinity, alignment: .leading)
+                Text(daySentence(goal: todaysGoal, eaten: eatenToday)).font(.system(size: headlineSize, weight: .light))
+                Button { goalDraft = GoalDraft(); open(.goal) } label: {
+                    GoalBand(goal: todaysGoal, eaten: eatenToday)
+                        .padding().frame(maxWidth: .infinity, alignment: .leading)
                         .background(panel, in: RoundedRectangle(cornerRadius: 24))
                 }.buttonStyle(.plain)
+                Text("Today’s meals").font(.subheadline)
+                let today = store.snapshot.meals(on: Date())
+                if today.isEmpty { Text("Nothing logged yet.").foregroundStyle(.secondary) }
+                ForEach(today) { entry in
+                    Button { show(entry) } label: { MealRow(meal: entry) }.buttonStyle(.plain)
+                }
+                FoodNumbers(eaten: eatenToday)
                 if let change = store.changes.last, Date().timeIntervalSince(change.time) <= 30 * 24 * 60 * 60 {
                     Button("Undo last demo change", action: undoChange)
                 }
@@ -135,14 +146,6 @@ struct HomeFrame: View {
                 }.buttonStyle(.plain)
             }.padding(18)
         }
-    }
-
-    private func goalMetric(_ title: String, _ value: Int, _ goal: Int, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            ProgressView(value: Double(value), total: Double(goal)).tint(color)
-            Text("\(value) of \(goal) g").font(.caption).monospacedDigit()
-        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var face: some View {
@@ -187,8 +190,47 @@ struct HomeFrame: View {
         let sentence = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sentence.isEmpty else { return }
         speech.end()
+        let reply = GoalRules.read(sentence, current: todaysGoal, asking: current == .goal)
+        if let draft = GoalDraft(reply, words: sentence) {
+            goalDraft = draft
+            goalAnswers += 1
+            words = ""
+            if current != .goal { open(.goal) }
+            return
+        }
         if meals.add(words: sentence) { words = "" }
         showReadings()
+    }
+
+    private var todaysGoal: Macros? { store.snapshot.goal(on: Date()).map { Macros(values: $0.values) } }
+    private var eatenToday: Macros { store.snapshot.eaten(on: Date()) }
+
+    private func show(_ entry: Entry) {
+        openedMeal = entry.id
+        open(.logged)
+    }
+
+    private func setGoal() {
+        guard let split = goalDraft.split else { return close() }
+        var id: UUID?
+        if commit({ id = $0.setGoal(split, area: areaID, maker: makerID) }) {
+            goalDraft = GoalDraft()
+            goalDraft.setID = id
+            goalAnswers += 1
+        }
+    }
+
+    private func undoGoal() {
+        guard let id = goalDraft.setID else { return }
+        if commit({ $0.removeGoal(id) }) { goalDraft = GoalDraft() }
+    }
+
+    private func logAsFood(_ sentence: String) {
+        if meals.add(words: sentence) {
+            goalDraft = GoalDraft()
+            close()
+            showReadings()
+        }
     }
 
     private func showReadings() {
@@ -208,6 +250,8 @@ struct HomeFrame: View {
                     cardBody(card)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.bottom)
             }
+            // A new answer on the goal card shows from the top; a stepper press must not scroll.
+            .id(card == .goal ? goalAnswers : 0)
             Divider()
             if card == .meal {
                 VStack {
@@ -252,7 +296,8 @@ struct HomeFrame: View {
                     .padding(10)
             }
             Text("Sample meal").font(.system(size: headlineSize, weight: .light))
-            Text("Invented example · not counted").font(.caption).foregroundStyle(.secondary)
+            Text("Invented example · not counted until you log it").font(.caption).foregroundStyle(.secondary)
+            PlateLines(plate: meal.macros, goal: todaysGoal, eaten: eatenToday, logged: false)
             ForEach(meal.rows.indices, id: \.self) { i in
                 HStack {
                     VStack(alignment: .leading) {
@@ -274,8 +319,8 @@ struct HomeFrame: View {
             Text("This is an offline demo. Pip is a made-up host.").font(.system(size: 22, weight: .light))
             Button("Open a number") { open(.number) }
         case .number:
-            Text("42 g").font(.system(size: numberSize, weight: .light)).monospacedDigit().foregroundStyle(.pink)
-            Text("Protein today · invented example").foregroundStyle(.secondary)
+            Text("\(eatenToday.protein) g").font(.system(size: numberSize, weight: .light)).monospacedDigit().foregroundStyle(.pink)
+            Text("Protein eaten today").foregroundStyle(.secondary)
             Text("Today     Trend     Pareto     Widget")
             Button("Edit this block") { open(.blocks) }
         case .blocks:
@@ -299,9 +344,21 @@ struct HomeFrame: View {
                 Text("No demo entries yet.").foregroundStyle(.secondary)
             }
             ForEach(store.snapshot.entries) { entry in
-                Button(entry.words.isEmpty ? "Sample meal" : entry.words) { open(.meal) }
+                Text(entry.time, format: .dateTime.weekday().day().month()).font(.caption).foregroundStyle(.secondary)
+                Button { show(entry) } label: { MealRow(meal: entry) }.buttonStyle(.plain)
             }
             Text("This diary contains invented data.").foregroundStyle(.secondary)
+        case .goal:
+            GoalCard(goal: store.snapshot.goal(on: Date()), eaten: eatenToday, draft: $goalDraft,
+                     insight: store.snapshot.cards.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
+        case .logged:
+            if let entry = store.snapshot.entries.first(where: { $0.id == openedMeal }) {
+                MealRow(meal: entry)
+                PlateLines(plate: Macros(values: entry.values), goal: store.snapshot.goal(on: entry.time).map { Macros(values: $0.values) },
+                           eaten: store.snapshot.eaten(on: entry.time), logged: true)
+            } else {
+                Text("This meal is no longer in the diary.")
+            }
         }
     }
 
@@ -321,6 +378,7 @@ struct HomeFrame: View {
         case .camera: return meals.connected ? "Done" : "Take sample"
         case .profile: return "Open chats"
         case .hermes: return meals.connected ? "Done" : "Connect"
+        case .goal: return goalDraft.split == nil ? "Done" : "Set this goal"
         default: return "Done"
         }
     }
@@ -330,6 +388,7 @@ struct HomeFrame: View {
             if meals.connected { close() } else { open(.meal) }
         case .profile: open(.chats)
         case .meal: saveMeal()
+        case .goal: setGoal()
         case .hermes:
             if meals.connected { close() } else { connect() }
         default: close()
@@ -351,40 +410,49 @@ struct HomeFrame: View {
             .appendingPathComponent("demo.json")
     }
 
+    private var demoArea: Area { Area(id: areaID, name: "Demo", color: "pink", kinds: ["meal"]) }
+
     private func loadStore() {
         do {
             if FileManager.default.fileExists(atPath: storeURL.path) {
                 store = try LocalStore.load(from: storeURL)
+            } else {
+                store = .demo(area: demoArea, maker: makerID)
             }
         } catch { storageError = error.localizedDescription }
     }
 
-    private func undoChange() {
+    /// Shows a change only once it is on disk.
+    @discardableResult
+    private func commit(_ edit: (inout LocalStore) -> Void) -> Bool {
         var next = store
-        guard next.undo() else { return }
-        do {
-            try next.save(to: storeURL)
-            store = next
-        } catch { storageError = error.localizedDescription }
-    }
-
-    private func saveMeal() {
-        var next = store
-        next.update { snapshot in
-            if !snapshot.areas.contains(where: { $0.id == areaID }) {
-                snapshot.areas.append(Area(id: areaID, name: "Demo", color: "pink", kinds: ["meal"]))
-            }
-            let entry = Entry(id: UUID(), areaID: areaID, time: Date(), kind: "meal",
-                              values: Dictionary(meal.rows.map { ($0.0, Double($0.1) * meal.amount) }, uniquingKeysWith: +),
-                              words: "Sample meal", photos: [], makerID: makerID, earlierVersionID: nil)
-            snapshot.entries.append(entry)
-        }
+        edit(&next)
         do {
             try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try next.save(to: storeURL)
             store = next
-            flow.finish()
-        } catch { storageError = error.localizedDescription }
+            return true
+        } catch {
+            storageError = error.localizedDescription
+            return false
+        }
+    }
+
+    private func undoChange() {
+        commit { $0.undo() }
+    }
+
+    private func saveMeal() {
+        let saved = commit { store in
+            store.update { snapshot in
+                if !snapshot.areas.contains(where: { $0.id == areaID }) { snapshot.areas.append(demoArea) }
+                var values = Dictionary(meal.rows.map { ($0.0, Double($0.1) * meal.amount) }, uniquingKeysWith: +)
+                values.merge(meal.macros.values) { $1 }
+                snapshot.entries.append(Entry(id: UUID(), areaID: areaID, time: Date(), kind: "meal", values: values,
+                                              words: "Sample meal", photos: [], makerID: makerID, earlierVersionID: nil))
+            }
+        }
+        if saved { flow.finish() }
     }
 }
 

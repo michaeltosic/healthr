@@ -2,6 +2,12 @@
 
 healthr is a SwiftUI app frame for iPhone and iPad that works offline. Until a Hermes is connected it shows a demo with invented numbers, a made-up host and a drawn meal. It does not yet connect to Apple Health, a real camera or widgets. Food tables and barcode lookups are built and tested but no screen uses them yet.
 
+## Your goal
+
+A goal is energy a day, split into grams of protein, carbs and fat. Say it in the field, such as “more protein” or “1,800 kcal”, or use the steppers on the goal card. Fixed rules work it out on the device, with no model. The app shows the proposal and nothing counts until you set it; the card can undo it. What the rules cannot read they ask about, and the words can still be logged as food. A change counts from that day on, and earlier days keep their goal.
+
+The reminder switch on the goal card only keeps your choice: no reminders are sent yet.
+
 ## Reading meals with your Hermes
 
 Under the profile, **Your Hermes** takes the address and API key of a running Hermes API server. A meal photo or a typed sentence then becomes a list of foods and grams to check; nothing in that list is counted yet.
