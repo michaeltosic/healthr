@@ -227,11 +227,11 @@ struct MealCard: View {
         sentence(plate)
         if let plate {
             if plate.items.isEmpty { Text("No food found. Say what you ate in the field below.") }
-            against(plate)
             rows(plate)
             if let note = session.note { Text(note).font(.callout).foregroundStyle(.secondary) }
             if session.working { ProgressView("Reading your words…") }
             hidden(plate)
+            against(plate)
         } else if let reading = session.reading {
             if reading.failed {
                 Text(reading.problem ?? "")
