@@ -167,6 +167,12 @@ final class MealTests: XCTestCase {
         XCTAssertEqual(store.snapshot.maybeHidden(in: Plate(items: [try item("salmon", 100)])), [])
     }
 
+    func testCherryTomatoesAndRedOnionAreCounted() throws {
+        // Tomato raw G561100: 22 kcal per 100 g. Onion raw G480100: 34 kcal per 100 g.
+        XCTAssertEqual(Plate.calories(try item("cherry tomatoes", 90)), 20)
+        XCTAssertEqual(Plate.calories(try item("red onion", 35)), 12)
+    }
+
     func testADraftComesBackWithItsPhotoWhenLogIsUndone() throws {
         let queue = try ReadingQueue(folder: folder())
         try queue.add(photo: try samplePhoto)
