@@ -3,8 +3,8 @@ import Foundation
 /// Advice before eating: fixed arithmetic on the food table, never a model.
 
 extension Snapshot {
-    /// The times, in minutes after midnight, at which this person usually eats: the hours of the two
-    /// weeks before today that had a meal on at least half of the days with one.
+    /// The times, in minutes after midnight, at which this person usually eats: over the two
+    /// weeks before today, those with a meal on at least half of the days that had any.
     func usualMealTimes(now: Date, calendar: Calendar = .current) -> [Int] {
         let today = calendar.startOfDay(for: now)
         let from = calendar.date(byAdding: .day, value: -14, to: today) ?? today
