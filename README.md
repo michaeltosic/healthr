@@ -16,6 +16,10 @@ Home shows the goal, today’s meals from the diary and what is left of the day,
 
 The reminder switch on the goal card only keeps your choice: no reminders are sent yet.
 
+## Before you eat
+
+Once you have a goal, a meal you are about to log says whether it fits. What this meal should carry is what is left of the goal today, shared by the meals still to come; those follow the times you usually eat, learned from the last two weeks, and are three a day until there are three days to learn from. A plate that fits says so. Otherwise up to three changes are offered: swap a food, leave one out or take half, or add one. One press changes the rows and the card undoes it. All of it is counted on the device from the food table, with no model and no connection, and you can log without taking any of it. A meal eaten more than two hours ago gets no advice.
+
 ## Reading meals with your Hermes
 
 Under the profile, **Your Hermes** takes the address and API key of a running Hermes API server. A meal photo or a sentence then becomes a list of foods and grams to check; nothing in that list is counted until you log it.
