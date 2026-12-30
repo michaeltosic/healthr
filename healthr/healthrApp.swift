@@ -55,6 +55,7 @@ struct HomeFrame: View {
                 }
             }
             .background(background)
+            .tint(.primary)
             .onAppear(perform: loadStore)
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { speech.end() }
