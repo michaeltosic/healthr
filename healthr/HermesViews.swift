@@ -68,7 +68,7 @@ final class Meals {
     /// Barcode products found before.
     private(set) var known: [FoodFacts] = []
     static let person = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
-    private static let food = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    static let food = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     @ObservationIgnored private lazy var table = try? FoodTable.bundled()
     @ObservationIgnored private lazy var products = ProductLookup(file: support.appendingPathComponent("products.json"))
     var address: String { reader?.address.absoluteString ?? "" }

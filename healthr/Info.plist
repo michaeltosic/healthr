@@ -16,6 +16,10 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Show your food, sleep, steps, weight and workouts on Home.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Save the meals you confirm.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Reach your own Hermes to read meals.</string>
 </dict>

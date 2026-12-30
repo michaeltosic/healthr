@@ -78,12 +78,7 @@ extension Snapshot {
 
     /// The goal that counted on that day. Of two set on one day, the later one counts.
     func goal(on day: Date, calendar: Calendar = .current) -> Goal? {
-        let day = calendar.startOfDay(for: day)
-        var found: Goal?
-        for goal in goals where calendar.startOfDay(for: goal.from) <= day && goal.from >= (found?.from ?? .distantPast) {
-            found = goal
-        }
-        return found
+        latestGoal(Macro.kcal.rawValue, on: day, calendar: calendar)
     }
 }
 
