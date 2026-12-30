@@ -117,8 +117,7 @@ struct GoalCard: View {
     let insight: String?
     let undo: () -> Void
     let logAsFood: (String) -> Void
-    // The switch only keeps the choice; nothing schedules a reminder yet.
-    @AppStorage("remindBeforeMeals") private var remind = false
+    @AppStorage(Reminders.switchKey) private var remind = false
 
     private var current: Macros? { goal.map { Macros(values: $0.values) } }
 
@@ -167,7 +166,7 @@ struct GoalCard: View {
         }
         Divider()
         Toggle("Remind me before meals", isOn: $remind)
-        Text("Reminders are not sent yet.").font(.caption).foregroundStyle(.secondary)
+        Text("\(Reminder.leadMinutes) minutes before your usual meal times.").font(.caption).foregroundStyle(.secondary)
         if let insight {
             Divider()
             Text("Newest insight").font(.caption).foregroundStyle(.secondary)

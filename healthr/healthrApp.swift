@@ -6,6 +6,7 @@ import AVFoundation
 struct HealthrApp: App {
     // iOS starts the app in the background for new Apple Health data only if it listens from the launch.
     init() {
+        Reminders.shared.start()
         Health.shared.diary = {
             // Locked, the diary and the Hermes key cannot be read, and Meals must not start up without them.
             guard UIApplication.shared.isProtectedDataAvailable, let snapshot = Meals.shared.store?.snapshot else { return nil }
@@ -16,6 +17,10 @@ struct HealthrApp: App {
 
     var body: some Scene {
         WindowGroup { HomeFrame() }
+            .backgroundTask(.appRefresh(Reminders.taskID)) {
+                await Reminders.shared.askForBackgroundRefresh()
+                await Reminders.shared.refresh()
+            }
     }
 }
 
@@ -80,6 +85,7 @@ struct HomeFrame: View {
             }
             .background(background)
             .tint(.primary)
+            .remindsBeforeMeals(meals)
             #if DEBUG
             // Opens what a typed sentence opens, for checks that cannot type.
             .onAppear {
@@ -227,6 +233,13 @@ struct HomeFrame: View {
     }
 
     private var dock: some View {
+        VStack(spacing: 0) {
+            if flow.stack.isEmpty { ReminderCard(meals: meals, accent: accent) }
+            field
+        }.background(background)
+    }
+
+    private var field: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
                 Button { open(.profile) } label: { face }.accessibilityLabel("Open Pip’s profile")
@@ -260,7 +273,7 @@ struct HomeFrame: View {
                 .accessibilityAction(named: speech.listening ? "Stop speaking" : "Speak your meal") {
                     if speech.listening { speech.finish(send) } else { speech.toggle() }
                 }
-        }.padding(.horizontal, 10).padding(.vertical, 8).background(background)
+        }.padding(.horizontal, 10).padding(.vertical, 8)
     }
 
     private func open(_ card: DemoCard) {
