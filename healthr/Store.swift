@@ -75,31 +75,137 @@ struct Snapshot: Codable, Equatable {
     var foodMemory: FoodMemory?
 }
 
+/// What turns a list after a change back into the list before it.
+struct ListPatch<Element: Codable & Equatable & Identifiable>: Codable, Equatable where Element.ID == UUID {
+    struct Item: Codable, Equatable {
+        var at: Int
+        var value: Element
+    }
+    var drop: [UUID]
+    var put: [Item]
+
+    init?(from new: [Element], to old: [Element]) {
+        guard new != old else { return nil }
+        let now = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let kept = Set(old.map(\.id))
+        drop = new.map(\.id).filter { !kept.contains($0) }
+        put = old.enumerated().filter { now[$0.element.id] != $0.element }.map { Item(at: $0.offset, value: $0.element) }
+        // Items that only changed places are not covered above, so then the whole list is replaced.
+        if apply(to: new) != old {
+            drop = new.map(\.id)
+            put = old.enumerated().map { Item(at: $0.offset, value: $0.element) }
+        }
+    }
+
+    func apply(to list: [Element]) -> [Element] {
+        let gone = Set(drop + put.map(\.value.id))
+        var result = list.filter { !gone.contains($0.id) }
+        for item in put { result.insert(item.value, at: min(item.at, result.count)) }
+        return result
+    }
+}
+
+/// Only the parts of a snapshot that one change touched, as they were before it.
+struct SnapshotPatch: Codable, Equatable {
+    struct Memory: Codable, Equatable { var value: FoodMemory? }
+    var areas: ListPatch<Area>?
+    var entries: ListPatch<Entry>?
+    var events: ListPatch<Event>?
+    var blocks: ListPatch<Block>?
+    var cards: ListPatch<Card>?
+    var goals: ListPatch<Goal>?
+    var agents: ListPatch<Agent>?
+    var foodMemory: Memory?
+
+    init(from new: Snapshot, to old: Snapshot) {
+        areas = ListPatch(from: new.areas, to: old.areas)
+        entries = ListPatch(from: new.entries, to: old.entries)
+        events = ListPatch(from: new.events, to: old.events)
+        blocks = ListPatch(from: new.blocks, to: old.blocks)
+        cards = ListPatch(from: new.cards, to: old.cards)
+        goals = ListPatch(from: new.goals, to: old.goals)
+        agents = ListPatch(from: new.agents, to: old.agents)
+        foodMemory = new.foodMemory == old.foodMemory ? nil : Memory(value: old.foodMemory)
+    }
+
+    func apply(to snapshot: Snapshot) -> Snapshot {
+        var result = snapshot
+        if let areas { result.areas = areas.apply(to: result.areas) }
+        if let entries { result.entries = entries.apply(to: result.entries) }
+        if let events { result.events = events.apply(to: result.events) }
+        if let blocks { result.blocks = blocks.apply(to: result.blocks) }
+        if let cards { result.cards = cards.apply(to: result.cards) }
+        if let goals { result.goals = goals.apply(to: result.goals) }
+        if let agents { result.agents = agents.apply(to: result.agents) }
+        if let foodMemory { result.foodMemory = foodMemory.value }
+        return result
+    }
+}
+
 struct Change: Codable, Equatable, Identifiable {
     var id: UUID
     var time: Date
-    var before: Snapshot
+    var undo: SnapshotPatch
 }
 
 struct LocalStore: Codable {
+    private static let undoWindow: TimeInterval = 30 * 24 * 60 * 60
     private(set) var snapshot = Snapshot()
     private(set) var changes: [Change] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        // Diaries saved before patches kept the whole earlier snapshot in `before`.
+        struct Saved: Decodable {
+            var id: UUID
+            var time: Date
+            var before: Snapshot?
+            var undo: SnapshotPatch?
+        }
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        snapshot = try values.decode(Snapshot.self, forKey: .snapshot)
+        var after = snapshot
+        for saved in try values.decode([Saved].self, forKey: .changes).reversed() {
+            guard let undo = saved.undo ?? saved.before.map({ SnapshotPatch(from: after, to: $0) }) else {
+                throw DecodingError.dataCorruptedError(forKey: .changes, in: values, debugDescription: "A change cannot be undone.")
+            }
+            after = undo.apply(to: after)
+            changes.append(Change(id: saved.id, time: saved.time, undo: undo))
+        }
+        changes.reverse()
+    }
+
+    /// Every photo the diary shows, or could show again after an undo.
+    var photos: Set<UUID> {
+        let earlier = changes.flatMap { $0.undo.entries?.put.map(\.value) ?? [] }
+        return Set((snapshot.entries + earlier).flatMap(\.photos))
+    }
 
     mutating func update(at time: Date = Date(), _ edit: (inout Snapshot) -> Void) {
         let before = snapshot
         var next = before
         edit(&next)
         guard next != before else { return }
-        changes.append(Change(id: UUID(), time: time, before: before))
+        expire(at: time)
+        let undo = SnapshotPatch(from: next, to: before)
+        // A field added to Snapshot must be added to SnapshotPatch too, or undo would skip it.
+        assert(undo.apply(to: next) == before)
+        changes.append(Change(id: UUID(), time: time, undo: undo))
         snapshot = next
+    }
+
+    /// Drops the steps that are too old to be undone.
+    mutating func expire(at now: Date) {
+        changes.removeFirst(changes.prefix { now.timeIntervalSince($0.time) > Self.undoWindow }.count)
     }
 
     @discardableResult
     mutating func undo(at now: Date = Date()) -> Bool {
         guard let change = changes.last,
               now >= change.time,
-              now.timeIntervalSince(change.time) <= 30 * 24 * 60 * 60 else { return false }
-        snapshot = change.before
+              now.timeIntervalSince(change.time) <= Self.undoWindow else { return false }
+        snapshot = change.undo.apply(to: snapshot)
         changes.removeLast()
         return true
     }

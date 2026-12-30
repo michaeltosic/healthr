@@ -44,6 +44,7 @@ enum HermesKeychain {
 
 /// The connection to the person's Hermes, or demo mode with a made-up host when there is none.
 /// Each has its own queue, so a real photo can never receive an invented answer.
+/// A saved connection whose key cannot be read is still the person's own, never the demo.
 @MainActor @Observable
 final class Meals {
     /// One instance, so that each queue file has a single writer.
@@ -56,7 +57,10 @@ final class Meals {
     private var pass: Task<Void, Never>?
     private var queues: [Bool: ReadingQueue] = [:]
     var problem: String?
-    var connected: Bool { reader != nil }
+    var connected: Bool { reader != nil || locked }
+    /// A connection is saved but its key cannot be read, so only Hermes waits.
+    private(set) var locked = false
+    static let lockedProblem = "The saved Hermes key cannot be read right now. Meals wait until it can."
     /// The draft logged last, kept so that Log can be taken back without losing it.
     private(set) var lastLog: Reading?
     /// Nil when the diary cannot be read, so that it is never overwritten by an empty one.
@@ -70,8 +74,9 @@ final class Meals {
     var address: String { reader?.address.absoluteString ?? "" }
 
     private let demoHost = MadeUpHost()
-    private let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    private let support: URL
     private let chatBook: ChatBook
+    private let saved: () throws -> (address: URL, key: String)?
 
     static var sample: Data {
         get throws {
@@ -87,14 +92,24 @@ final class Meals {
         return Locale(identifier: "en").localizedString(forLanguageCode: code) ?? "English"
     }
 
-    private init() {
+    /// Tests give their own folder and saved connection.
+    init(support: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+         saved: @escaping () throws -> (address: URL, key: String)? = HermesKeychain.load) {
+        self.support = support
+        self.saved = saved
         chatBook = ChatBook(file: support.appendingPathComponent("chats.json"))
+        loadKey()
+        if locked { problem = Self.lockedProblem }
+        do { try openQueue() } catch { problem = error.localizedDescription }
+    }
+
+    private func loadKey() {
         do {
-            if let saved = try HermesKeychain.load() {
+            if let saved = try saved() {
                 reader = HermesReader(address: saved.address, key: saved.key, language: language, chats: chatBook)
             }
-            try openQueue()
-        } catch { problem = error.localizedDescription }
+            locked = false
+        } catch { locked = true }
     }
 
     private func openQueue() throws {
@@ -118,6 +133,7 @@ final class Meals {
         try folder.setResourceValues(values)
         if FileManager.default.fileExists(atPath: diaryFile.path) {
             store = try LocalStore.load(from: diaryFile)
+            tidy()
         } else {
             store = LocalStore()
             if !connected, let table { save { $0.addDemoMeals(table: table, areaID: Self.food, makerID: Self.person) } }
@@ -138,11 +154,36 @@ final class Meals {
         do {
             try next.save(to: diaryFile)
             store = next
-            return true
         } catch {
             problem = error.localizedDescription
             return false
         }
+        removeUnusedPhotos()
+        return true
+    }
+
+    /// Ends the undo of old steps, and with it the need for their photos.
+    func tidy(at now: Date = Date()) {
+        guard var next = store else { return }
+        let steps = next.changes.count
+        next.expire(at: now)
+        if next.changes.count < steps {
+            do { try next.save(to: diaryFile) } catch { return problem = error.localizedDescription }
+            store = next
+        }
+        removeUnusedPhotos()
+    }
+
+    /// Looks at the whole folder, so that a photo left behind by an interrupted save goes too.
+    private func removeUnusedPhotos() {
+        guard let used = store?.photos else { return }
+        do {
+            for file in try FileManager.default.contentsOfDirectory(at: photos, includingPropertiesForKeys: nil) {
+                if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !used.contains(id) {
+                    try FileManager.default.removeItem(at: file)
+                }
+            }
+        } catch { problem = error.localizedDescription }
     }
 
     private var memory: FoodMemory { store?.snapshot.foodMemory ?? FoodMemory() }
@@ -226,6 +267,10 @@ final class Meals {
     /// Nil, with the reason in `problem`, when Hermes cannot read the words now.
     func read(words: String) async -> [Food]? {
         problem = nil
+        guard !locked else {
+            problem = Self.lockedProblem
+            return nil
+        }
         do { return try await (reader ?? demoHost.reader(language: language)).read(.words(words)) }
         catch {
             problem = error.localizedDescription
@@ -265,6 +310,7 @@ final class Meals {
             try HermesKeychain.save(address: next.address, key: next.key)
             pass?.cancel()
             reader = next
+            locked = false
             try openQueue()
             return true
         } catch {
@@ -279,6 +325,7 @@ final class Meals {
             // Nothing more goes to a Hermes the person has left.
             pass?.cancel()
             reader = nil
+            locked = false
             problem = nil
             try openQueue()
         } catch { problem = error.localizedDescription }
@@ -287,7 +334,17 @@ final class Meals {
     /// Runs in a task of its own: leaving the foreground must not abort a reading in flight.
     func readWaiting() async {
         if let pass { return await pass.value }
-        guard let queue else { return }
+        if locked {
+            loadKey()
+            // The key can be read now; a connection that turns out to be gone leads to the demo.
+            if !locked {
+                if problem == Self.lockedProblem { problem = nil }
+                if reader == nil {
+                    do { try openQueue() } catch { problem = error.localizedDescription }
+                }
+            }
+        }
+        guard !locked, let queue else { return }
         let reader = reader
         let task = Task {
             // The sample check's chat is in use while connecting.
@@ -327,6 +384,8 @@ final class Meals {
     }
 }
 
+// The views use iPhone controls; `Meals` above also builds on macOS, where its tests run.
+#if os(iOS)
 struct HermesSetup: View {
     let meals: Meals
     @Binding var address: String
@@ -335,7 +394,7 @@ struct HermesSetup: View {
     var body: some View {
         Text("Your Hermes").font(.title2)
         if meals.connected {
-            Text("Connected to \(meals.address)")
+            Text(meals.locked ? Meals.lockedProblem : "Connected to \(meals.address)")
             Button("Disconnect", role: .destructive) { meals.disconnect() }
         }
         Text("This key opens all tools of that agent, including terminal commands. Use a Hermes profile without terminal, file and browser tools.")
@@ -351,7 +410,7 @@ struct HermesSetup: View {
                 ProgressView("Reading a sample photo…")
             }
         }
-        if let problem = meals.problem { Text(problem) }
+        if let problem = meals.problem, !meals.locked || problem != Meals.lockedProblem { Text(problem) }
     }
 }
 
@@ -377,3 +436,4 @@ struct MealPhotoPicker: View {
             }
     }
 }
+#endif
