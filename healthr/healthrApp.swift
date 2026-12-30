@@ -85,6 +85,8 @@ struct HomeFrame: View {
             }
             .background(background)
             .tint(.primary)
+            // The primary tint is white in dark mode, which would hide a switched-on switch's white knob.
+            .toggleStyle(SwitchToggleStyle(tint: .green))
             .remindsBeforeMeals(meals)
             #if DEBUG
             // Opens what a typed sentence opens, for checks that cannot type.

@@ -776,7 +776,7 @@ struct AboutCard: View {
         DisclosureGroup(title) {
             Text(files.map { bundled($0, "txt") }.joined(separator: "\n\n"))
                 .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(minHeight: 44)
+        }.frame(minHeight: 44).multilineTextAlignment(.leading)
     }
 
     private func bundled(_ name: String, _ type: String) -> String {
