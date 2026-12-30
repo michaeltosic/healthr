@@ -77,10 +77,12 @@ final class AdviceTests: XCTestCase {
     func testTheDialAndAnAddedFoodRecountTheAdvice() throws {
         var lunch = try plate([("chicken breast", 160), ("rice", 180), ("cauliflower", 120)])
         lunch.share = 2
-        XCTAssertNotEqual(try advice(lunch, meals: 2)?.suggestions, [])
+        XCTAssertEqual(try advice(lunch, meals: 2)?.line,
+                       "Before you eat: 926 kcal here. About 764 kcal keeps you on your goal.")
         lunch.share = 1
         lunch.items += try plate([("olive oil", 30)]).items
-        XCTAssertNotEqual(try advice(lunch, meals: 2)?.suggestions, [])
+        XCTAssertEqual(try advice(lunch, meals: 2)?.line,
+                       "Before you eat: 33 g of fat here. About 24 g keeps you on your goal.")
     }
 
     // The person's usual amount of a food is what the app suggests adding.
