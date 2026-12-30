@@ -602,8 +602,8 @@ final class SpeechInput: ObservableObject {
             request.shouldReportPartialResults = true
             self.request = request
             let input = engine.inputNode
-            input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
-                request.append(buffer)
+            try input.installAudioTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
+                request.append(AVAudioPCMBuffer(copying: buffer))
             }
             tapInstalled = true
             engine.prepare()
