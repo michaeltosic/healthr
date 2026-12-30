@@ -226,6 +226,18 @@ final class NumbersTests: XCTestCase {
         XCTAssertEqual(uploads(figures, allowed: Set(Metric.allCases.map(\.rawValue))), [])
     }
 
+    // The task asks for the Pareto on Home, which the demo shows from its invented history, though its goal is new.
+    func testTheDemosParetoHasDaysToJudge() {
+        var store = LocalStore()
+        store.setGoal(Macros(kcal: 1900, protein: 110, carbs: 240, fat: 55), area: area, maker: me,
+                      now: date("2027-01-31"), calendar: calendar)
+        let figures = Figures(health: HealthDays(), reads: [], snapshot: store.snapshot, now: date("2027-02-01"), calendar: calendar)
+        let pareto = Pareto.byWeekday(figures.values(.protein), days: 14, now: figures.now, calendar: calendar) {
+            figures.target(.protein, on: $0)
+        }
+        XCTAssertEqual(pareto.counted, 14)
+    }
+
     // The task asks that Home starts with the preview's blocks, can be edited, and start over has an undo.
     func testEditingHomeAndStartingOver() {
         var store = LocalStore()

@@ -120,7 +120,8 @@ struct Figures {
         if let found = snapshot.target(metric, on: day, calendar: calendar) { return found }
         guard demo else { return nil }
         switch metric {
-        case .protein, .kcal: return nil
+        // The demo's food goal is set the day before, so its invented history is judged by today's.
+        case .protein, .kcal: return snapshot.target(metric, on: now, calendar: calendar)
         case .sleep: return Target(value: 7.75, atLeast: true)
         case .asleep: return Target(value: 23.25, atLeast: false)
         case .steps: return Target(value: 9000, atLeast: true)
