@@ -773,10 +773,13 @@ struct AboutCard: View {
     }
 
     private func notice(_ title: String, files: [String]) -> some View {
-        DisclosureGroup(title) {
+        DisclosureGroup {
             Text(files.map { bundled($0, "txt") }.joined(separator: "\n\n"))
                 .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(minHeight: 44).multilineTextAlignment(.leading)
+        } label: {
+            // A label that wraps would otherwise be centred.
+            Text(title).multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
     }
 
     private func bundled(_ name: String, _ type: String) -> String {
