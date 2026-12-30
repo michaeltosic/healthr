@@ -1,6 +1,6 @@
 # healthr
 
-healthr is a SwiftUI app frame for iPhone and iPad that works offline. Without a connection it shows a demo with invented numbers, a made-up host and a drawn meal. It does not yet connect to Apple Health, a real camera, food tables or widgets.
+healthr is a SwiftUI app frame for iPhone and iPad that works offline. Until a Hermes is connected it shows a demo with invented numbers, a made-up host and a drawn meal. It does not yet connect to Apple Health, a real camera, food tables or widgets.
 
 ## Reading meals with your Hermes
 

@@ -318,7 +318,7 @@ struct HomeFrame: View {
 
     private func actionTitle(_ card: DemoCard) -> String {
         switch card {
-        case .camera: return "Take sample"
+        case .camera: return meals.connected ? "Done" : "Take sample"
         case .profile: return "Open chats"
         case .hermes: return meals.connected ? "Done" : "Connect"
         default: return "Done"
@@ -326,7 +326,8 @@ struct HomeFrame: View {
     }
     private func action(_ card: DemoCard) {
         switch card {
-        case .camera: open(.meal)
+        case .camera:
+            if meals.connected { close() } else { open(.meal) }
         case .profile: open(.chats)
         case .meal: saveMeal()
         case .hermes:
