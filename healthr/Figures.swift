@@ -38,6 +38,15 @@ struct Figures {
         foodIsAnothers(on: day) ? 0 : snapshot.meals(on: day, calendar: calendar).uncounted
     }
 
+    func uncounted(on days: [Date]) -> Int { days.reduce(0) { $0 + uncounted(on: $1) } }
+
+    /// The days behind a food number's trend or Pareto. A Pareto has no part for a day without a goal.
+    func days(behind metric: Metric, face: String, last count: Int) -> [Date] {
+        guard metric == .protein || metric == .kcal else { return [] }
+        let past = fullDays(count, before: now, calendar: calendar)
+        return face == "pareto" ? past.filter { target(metric, on: $0) != nil } : past
+    }
+
     /// Whether the day's food shown is another app's, and so does not include the diary's meals.
     func foodIsAnothers(on day: Date) -> Bool {
         let key = dayKey(day, calendar: calendar)
