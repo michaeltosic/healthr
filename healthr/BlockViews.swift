@@ -348,7 +348,7 @@ struct UncountedNote: View {
         if count > 0 {
             Label { Text(uncountedNote(count)) } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            }.font(.caption)
+            }.font(.caption).minimumScaleFactor(0.75)
         }
     }
 }
