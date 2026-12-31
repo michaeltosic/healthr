@@ -28,8 +28,9 @@ struct HostProfileSections: View {
                 Text("Memory, the character file, keys, new routines and skill installs stay in Hermes.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            // A task or dialog on a Group or ForEach is attached to each view in it, so both sit on one view.
+            Color.clear.frame(height: 0).task(id: meals.address) { await profile.loadProfile() }
         }
-        .task(id: meals.address) { await profile.loadProfile() }
     }
 
     @ViewBuilder private func model(_ models: [ModelChoice]) -> some View {
@@ -51,6 +52,13 @@ struct HostProfileSections: View {
 
     @ViewBuilder private func list(_ routines: [Routine]) -> some View {
         Text("Routines").font(.headline)
+            .confirmationDialog("Run “\(running?.name ?? "")” now?", isPresented: Binding(
+                get: { running != nil }, set: { if !$0 { running = nil } }), titleVisibility: .visible, presenting: running) { routine in
+                Button("Run now") { Task { await meals.profile.act(.run, on: routine) } }
+            } message: { routine in
+                Text("It runs in Hermes with its own tools and may send messages."
+                     + (routine.paused ? " Running it also resumes it." : ""))
+            }
         if routines.isEmpty { Text("None.").foregroundStyle(.secondary) }
         ForEach(routines) { routine in
             VStack(alignment: .leading, spacing: 4) {
@@ -68,13 +76,6 @@ struct HostProfileSections: View {
                 }
                 .buttonStyle(.bordered).frame(minHeight: 44).disabled(meals.profile.loading)
             }
-        }
-        .confirmationDialog("Run “\(running?.name ?? "")” now?", isPresented: Binding(
-            get: { running != nil }, set: { if !$0 { running = nil } }), titleVisibility: .visible, presenting: running) { routine in
-            Button("Run now") { Task { await meals.profile.act(.run, on: routine) } }
-        } message: { routine in
-            Text("It runs in Hermes with its own tools and may send messages."
-                 + (routine.paused ? " Running it also resumes it." : ""))
         }
     }
 
@@ -123,10 +124,11 @@ struct HostChats: View {
             } else {
                 list
             }
-        }
-        .task(id: [meals.address, meals.host.choice.telegram ?? ""]) {
-            telegram = meals.host.choice.telegram ?? ""
-            if profile.opened == nil { await profile.loadChats() }
+            // On the Group it would run for each row, and the button that shows while typing would reset the field.
+            Color.clear.frame(height: 0).task(id: [meals.address, meals.host.choice.telegram ?? ""]) {
+                telegram = meals.host.choice.telegram ?? ""
+                if profile.opened == nil { await profile.loadChats() }
+            }
         }
     }
 

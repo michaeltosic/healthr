@@ -176,6 +176,54 @@ final class ProfileTests: XCTestCase {
         }
     }
 
+    /// Intent: the person's own chats are not hidden as shared, and a chat others write in still is.
+    /// The labels are what Hermes 1.0.8's own functions write for a swipe-reply, a skill command and a
+    /// shared chat.
+    private static let reply = "[Replying to your previous message: \"Soup and bread.\"]\n\nyes please"
+    private static let skill = "[IMPORTANT: The user has invoked the \"apple-notes\" skill, indicating they want you to follow its instructions. The full skill content is loaded below.]\n\n---\nname: apple-notes"
+    private static let sharedReply = "[Replying to: \"Soup and bread.\"]\n\n[Alex] not for me"
+
+    private func opened(_ source: String, _ text: String) async throws -> HostProfile {
+        let user = source == "telegram" ? #""1001""# : "null"
+        let message = String(decoding: try JSONEncoder().encode(text), as: UTF8.self)
+        let preview = String(decoding: try JSONEncoder().encode(String(text.replacingOccurrences(of: "\n", with: " ").prefix(60))), as: UTF8.self)
+        let meals = Meals(support: folder(), saved: { (URL(string: "made-up://host")!, "made-up") },
+                          savedStore: { nil }, reach: { reader in
+                              var reader = reader
+                              reader.send = { request in
+                                  let body = request.url!.path == "/api/sessions"
+                                      ? #"{"data":[{"id":"one","source":"\#(source)","user_id":\#(user),"preview":\#(preview)}]}"#
+                                      : #"{"data":[{"role":"user","content":\#(message)}]}"#
+                                  return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+                              }
+                              return reader
+                          })
+        pick(meals, telegram: "1001")
+        await meals.profile.loadChats()
+        await meals.profile.open(try chat("one", meals))
+        return meals.profile
+    }
+
+    func testAReplyOrASkillCommandIsNotAnotherPerson() async throws {
+        for text in [Self.reply, Self.skill] {
+            let profile = try await opened("telegram", text)
+            XCTAssertEqual(profile.lines.map(\.text), [text])
+        }
+    }
+
+    func testTerminalAndDesktopChatsCarryNoNames() async throws {
+        for source in ["cli", "desktop"] {
+            let profile = try await opened(source, "[x] oats for breakfast")
+            XCTAssertEqual(profile.lines.map(\.text), ["[x] oats for breakfast"], source)
+        }
+    }
+
+    func testANameAfterAReplyQuoteStillHidesTheChat() async throws {
+        let profile = try await opened("telegram", Self.sharedReply)
+        XCTAssertEqual(profile.lines, [])
+        XCTAssertEqual(profile.note, "Other people write in this chat, so it is not shown.")
+    }
+
     func testAReplyInAnotherAppsChatGoesIntoACopy() async throws {
         let host = Recorded()
         let support = folder()

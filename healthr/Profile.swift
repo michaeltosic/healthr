@@ -79,10 +79,22 @@ struct HermesChat: Identifiable, Equatable {
     /// Telegram chat is theirs when its user ID is the one they gave, and nothing else can be told.
     func isMine(telegram: String?) -> Bool {
         if isApp { return true }
-        // A group or thread that Hermes shares between people labels each message "[Name]".
-        if preview.hasPrefix("[") { return false }
         if ["cli", "tui", "desktop"].contains(source) { return user == nil }
-        return source == "telegram" && telegram != nil && user == telegram
+        return source == "telegram" && telegram != nil && user == telegram && !Self.namesSender(preview)
+    }
+
+    /// Hermes starts each message of a group or thread that people share with "[Name] ", after its own
+    /// notes, which also open with a bracket: a swipe-reply's quote, a loaded skill, an attachment.
+    static func namesSender(_ text: String) -> Bool {
+        // A group's earlier talk comes before this line.
+        if text.contains("\n[New message]\n") { return true }
+        var rest = Substring(text)
+        while ["[Replying to", "[IMPORTANT:", "[System", "[Note:", "[The user sent"].contains(where: rest.hasPrefix) {
+            // A quote may hold brackets of its own, so only its closing mark ends it.
+            guard let end = rest.range(of: rest.hasPrefix("[Replying to") ? "\"]\n\n" : "]\n\n") else { return false }
+            rest = rest[end.upperBound...]
+        }
+        return rest.range(of: #"^\[[^\[\]\n]+\] "#, options: .regularExpression) != nil
     }
 
     var sourceName: String {
@@ -293,7 +305,7 @@ final class HostProfile {
         await asking {
             let found = try await reader.lines(of: id) ?? []
             guard turn == self.turn else { return }
-            if !chat.isApp && found.contains(where: { $0.you && $0.text.hasPrefix("[") }) {
+            if chat.source == "telegram" && found.contains(where: { $0.you && HermesChat.namesSender($0.text) }) {
                 self.note = "Other people write in this chat, so it is not shown."
             } else {
                 self.lines = found
