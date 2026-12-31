@@ -1,0 +1,26 @@
+# The healthr host. No model is set here: `hermes -p <name> model` adds yours, and updates keep this file.
+platform_toolsets:
+  # The app tells the host to answer without tools, so none is on.
+  api_server: []
+  cli: []
+  cron: []
+agent:
+  # The lists above do not cover every kind of turn or a tool that a plugin brings; this one does.
+  disabled_toolsets: [a2a, bot_room, browser, catalog, clarify, code_execution, computer_use, connections,
+    context_engine, cronjob, delegation, desktop_ui, discord, discord_admin, file, image_gen, kanban,
+    memory, messaging, mobile_device, onboarding, project, session_search, skills, spotify, terminal, todo, tts,
+    video, video_gen, vision, web, x_search]
+plugins:
+  # Hermes installs this by itself; it brings tools that reach a paired phone.
+  disabled: [hermes-mobile-app-connector]
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+auxiliary:
+  # Its turn after each answer would be a second bill on a paid model.
+  background_review:
+    enabled: false
+# Without these, a reply naming MEDIA:/some/picture.png is answered with that file's contents.
+gateway:
+  strict: true
+  trust_recent_files: false
