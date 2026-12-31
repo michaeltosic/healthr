@@ -81,8 +81,10 @@ enum HostForm {
     /// `meals` are those the host was shown, in the order of their numbers.
     static func read(_ form: String, meals: [Entry], now: Date, calendar: Calendar = .current,
                      item: (Food) -> MealItem) -> Offer? {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(form.utf8)) as? [String: Any],
-              let top = fields(object, ["followups", "card", "goal", "nopart"]) else { return nil }
+        guard var object = try? JSONSerialization.jsonObject(with: Data(form.utf8)) as? [String: Any] else { return nil }
+        // Models copy a card's shape from the instructions without the "card" key around it.
+        if object["kind"] != nil { object = ["card": object] }
+        guard let top = fields(object, ["followups", "card", "goal", "nopart"]) else { return nil }
         var offer = Offer()
         if let value = top["nopart"] {
             guard value as? Bool == true, top["card"] == nil else { return nil }
