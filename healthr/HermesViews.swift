@@ -91,9 +91,11 @@ final class Meals {
     private let demoHost = MadeUpHost()
     private let support: URL
     private let chatBook: ChatBook
+    private(set) var host: HostChat!
     private let saved: () throws -> (address: URL, key: String)?
     private let savedStore: () throws -> StoreLink?
     private let client: StoreClient
+    private let reach: (HermesReader) -> HermesReader
 
     static var sample: Data {
         get throws {
@@ -113,12 +115,15 @@ final class Meals {
     init(support: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
          saved: @escaping () throws -> (address: URL, key: String)? = { try hermesKeychain.load().map { ($0.address, $0.key) } },
          savedStore: @escaping () throws -> StoreLink? = storeKeychain.load,
-         client: StoreClient = StoreClient()) {
+         client: StoreClient = StoreClient(),
+         reach: @escaping (HermesReader) -> HermesReader = { $0 }) {
         self.support = support
         self.saved = saved
         self.savedStore = savedStore
         self.client = client
+        self.reach = reach
         chatBook = ChatBook(file: support.appendingPathComponent("chats.json"))
+        host = HostChat(meals: self, support: support)
         loadKey()
         loadStoreKey()
         if locked { problem = Self.lockedProblem }
@@ -128,7 +133,9 @@ final class Meals {
     private func loadKey() {
         do {
             if let saved = try saved() {
-                reader = HermesReader(address: saved.address, key: saved.key, language: language, chats: chatBook)
+                var next = HermesReader(address: saved.address, key: saved.key, language: language, chats: chatBook)
+                if let model = host.choice.model { next.model = model }
+                reader = reach(next)
             }
             locked = false
         } catch { locked = true }
@@ -141,6 +148,7 @@ final class Meals {
         let next = try queues[demo] ?? ReadingQueue(folder: support.appendingPathComponent(demo ? "demo-readings" : "readings"))
         queues[demo] = next
         queue = next
+        host.open(support.appendingPathComponent(demo ? "demo-talk.json" : "talk.json"))
         try openDiary()
     }
 
@@ -378,8 +386,8 @@ final class Meals {
             problem = Self.lockedProblem
             return nil
         }
-        guard let reader = currentReader else {
-            problem = "Connect your Hermes to read words."
+        guard let reader = hostReader else {
+            problem = host.choice.none ? "No host reads words. Pick one under the profile." : "Connect your Hermes to read words."
             return nil
         }
         do { return try await reader.read(.words(words)) }
@@ -415,14 +423,17 @@ final class Meals {
         defer { connecting = false }
         problem = nil
         do {
-            let next = HermesReader(address: try hermesURL(address), key: key.trimmingCharacters(in: .whitespacesAndNewlines),
+            var next = HermesReader(address: try hermesURL(address), key: key.trimmingCharacters(in: .whitespacesAndNewlines),
                                     language: language, chats: chatBook)
+            let model = await next.listedModel()
+            if let model { next.model = model }
             try await next.checkSight(sample: Self.sample)
             try hermesKeychain.save(HermesConnection(address: next.address, key: next.key))
             pass?.cancel()
             reader = next
             locked = false
             try openQueue()
+            host.forget(model: model)
             return true
         } catch {
             problem = error.localizedDescription
@@ -435,6 +446,7 @@ final class Meals {
             try hermesKeychain.delete()
             // Nothing more goes to a Hermes the person has left.
             pass?.cancel()
+            host.forget(model: nil)
             reader = nil
             locked = false
             problem = nil
@@ -456,7 +468,7 @@ final class Meals {
             }
         }
         // Without a Hermes, the person's own meals wait; only the demo has a made-up host.
-        guard !locked, let queue, let current = currentReader else { return }
+        guard !locked, let queue, let current = hostReader else { return }
         let reader = reader
         let task = Task {
             // The sample check's chat is in use while connecting.
@@ -474,8 +486,12 @@ final class Meals {
         pass = nil
     }
 
-    /// The made-up host answers the demo only, never a person's own meal.
-    private var currentReader: HermesReader? { reader ?? (demo ? demoHost.reader(language: language) : nil) }
+    /// Who is asked: nobody when the person wants no host. The made-up host answers the demo only, never
+    /// a person's own meal.
+    var hostReader: HermesReader? {
+        if host.choice.none || locked { return nil }
+        return reader ?? (demo ? demoHost.reader(language: language) : nil)
+    }
 
     private func loadStoreKey() {
         do {
@@ -705,7 +721,7 @@ struct HermesSetup: View {
             Button("Disconnect", role: .destructive) { meals.disconnect() }
         }
         Text("This key opens all tools of that agent, including terminal commands. Use a Hermes profile without terminal, file and browser tools.")
-        Text("Photos and sentences go to that Hermes and to wherever its model runs. Hermes keeps a copy of each photo for about a day.")
+        Text("Photos, sentences and questions go to that Hermes and to wherever its model runs, and so do your goal and your meals of the last two weeks. Hermes keeps your conversation, and a copy of each photo for about a day.")
             .foregroundStyle(.secondary)
         if !meals.connected {
             TextField("Address, such as hermes.example.ts.net", text: $address)

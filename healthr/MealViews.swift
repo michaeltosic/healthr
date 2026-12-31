@@ -433,7 +433,14 @@ struct MealCard: View {
     private func grams(_ value: Double?) -> String { value.map { "\(Int($0.rounded())) g" } ?? "unknown" }
 
     @ViewBuilder private func hidden(_ plate: Plate) -> some View {
-        let maybe = meals.store?.snapshot.maybeHidden(in: plate) ?? []
+        let own = meals.store?.snapshot.maybeHidden(in: plate) ?? []
+        let draft = session.reading?.id
+        // The host's guesses follow the app's own, without a food the plate or the list already has.
+        var names = Set((plate.items + own).map { $0.name.lowercased() })
+        let maybe = own + (draft.flatMap { meals.host.hidden[$0] } ?? []).filter { names.insert($0.name.lowercased()).inserted }
+        if let draft, session.reading?.isPhoto == true {
+            Color.clear.frame(height: 0).task(id: draft) { await meals.host.findHidden(in: plate, for: draft) }
+        }
         if !maybe.isEmpty {
             Text("Anything hiding under there? Meals like this also had:")
             ForEach(maybe, id: \.name) { item in

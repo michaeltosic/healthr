@@ -156,7 +156,7 @@ private struct ParetoChart: View {
     }
 }
 
-private struct BlockView: View {
+struct BlockView: View {
     let block: Block
     let metric: Metric
     let figures: Figures

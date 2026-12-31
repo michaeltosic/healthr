@@ -269,11 +269,12 @@ extension LocalStore {
     }
 
     /// The earlier plate stays beside the new one.
-    mutating func change(_ id: UUID, to plate: Plate, makerID: UUID, photos: [UUID]? = nil, at now: Date = Date()) {
+    mutating func change(_ id: UUID, to plate: Plate, makerID: UUID, by: String? = nil, photos: [UUID]? = nil,
+                         at now: Date = Date()) {
         update(at: now) { snapshot in
             guard let index = snapshot.entries.firstIndex(where: { $0.id == id }),
                   snapshot.entries[index].meal?.last?.plate != plate else { return }
-            snapshot.entries[index].meal?.append(MealVersion(plate: plate, time: now, makerID: makerID))
+            snapshot.entries[index].meal?.append(MealVersion(plate: plate, time: now, makerID: makerID, by: by))
             snapshot.entries[index].values = plate.values
             if let photos { snapshot.entries[index].photos = photos }
             snapshot.remember(plate)

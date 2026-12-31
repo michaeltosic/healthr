@@ -113,6 +113,8 @@ struct PlateLines: View {
 struct GoalCard: View {
     let goal: Goal?
     let eaten: Macros
+    /// Where a proposal comes from, when a host was asked.
+    var note: String?
     @Binding var draft: GoalDraft
     let insight: String?
     let undo: () -> Void
@@ -124,6 +126,7 @@ struct GoalCard: View {
     var body: some View {
         if let words = draft.words {
             Text(words).padding(12).background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 18))
+            if let note { Text(note).font(.callout).foregroundStyle(.secondary) }
         }
         if let question = draft.question { Text(question).font(.title3) }
         if let split = draft.split {

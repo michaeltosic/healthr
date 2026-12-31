@@ -19,9 +19,11 @@ struct Reading: Codable, Equatable, Identifiable {
     var foods: [Food]?
     var problem: String?
     var failed = false
+    /// Foods a host offered and the person took up: neither words nor a photo.
+    var offered: Bool?
 
     var waiting: Bool { foods == nil && !failed }
-    var isPhoto: Bool { words == nil && barcode == nil }
+    var isPhoto: Bool { words == nil && barcode == nil && offered == nil }
     var said: [String] { (words.map { [$0] } ?? []) + (notes ?? []) }
 
     /// The person's draft, or else the foods Hermes listed, counted from the tables. The dial
@@ -78,6 +80,11 @@ final class ReadingQueue {
     @discardableResult
     func add(barcode: String, item: MealItem) throws -> UUID {
         try append(Reading(barcode: barcode, plate: Plate(items: [item]), foods: []))
+    }
+
+    @discardableResult
+    func add(offered items: [MealItem], time: Date) throws -> UUID {
+        try append(Reading(time: time, plate: Plate(items: items), foods: [], offered: true))
     }
 
     func remove(_ reading: Reading) throws {

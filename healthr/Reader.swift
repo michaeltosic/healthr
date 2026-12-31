@@ -16,7 +16,7 @@ protocol MealReader {
 }
 
 enum ReaderError: LocalizedError, Equatable {
-    case address, wrongKey, unreachable, timedOut, cannotSee, badAnswer
+    case address, wrongKey, unreachable, timedOut, lost, cannotSee, badAnswer
     case refused(Int)
 
     var errorDescription: String? {
@@ -25,6 +25,7 @@ enum ReaderError: LocalizedError, Equatable {
         case .wrongKey: return "Hermes did not accept this key. Check the key and connect again."
         case .unreachable: return "Hermes cannot be reached."
         case .timedOut: return "Hermes took too long to answer."
+        case .lost: return "The connection to Hermes was lost."
         case .cannotSee: return "The model behind this Hermes cannot see pictures. Choose a model that can, then connect again."
         case .badAnswer: return "Hermes did not return a usable food list."
         case .refused(let status): return "Hermes could not do this (error \(status))."
@@ -69,6 +70,10 @@ private func isPrivateLink(_ host: String) -> Bool {
 actor ChatBook {
     private let file: URL?
     private(set) var ids: [String]
+    /// Chats whose request is still out, which must not be cleared away under it.
+    private var open: Set<String> = []
+
+    var left: [String] { ids.filter { !open.contains($0) } }
 
     init(file: URL?) {
         self.file = file
@@ -76,9 +81,12 @@ actor ChatBook {
     }
 
     func add(_ id: String) throws {
+        open.insert(id)
         ids.append(id)
         try save()
     }
+
+    func answered(_ id: String) { open.remove(id) }
 
     func remove(_ id: String) {
         ids.removeAll { $0 == id }
@@ -102,6 +110,9 @@ struct HermesReader: MealReader {
     /// Well above the slowest reading seen (35 seconds).
     var timeLimit: Duration = .seconds(90)
     var send: HermesSend = hermesNetwork
+    var lines: HermesLines = hermesLines
+    /// Hermes takes any name; other hosts need the one they list.
+    var model = "hermes-agent"
 
     func read(_ input: MealInput) async throws -> [Food] {
         let shape = #"Use no tools. Answer with JSON only, in this shape: {"foods":[{"name":"...","grams":0}]}"#
@@ -139,7 +150,7 @@ struct HermesReader: MealReader {
 
     /// Deletes chats left behind by an earlier lost connection or time-out.
     func deleteLeftoverChats() async {
-        for id in await chats.ids { await delete(id) }
+        for id in await chats.left { await delete(id) }
     }
 
     private func photoContent(_ text: String, _ jpeg: Data) -> [[String: Any]] {
@@ -147,7 +158,14 @@ struct HermesReader: MealReader {
          ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString()]]]
     }
 
-    private func request(_ method: String, _ path: String) -> URLRequest {
+    /// The first model the host lists, or nil when it lists none.
+    func listedModel() async -> String? {
+        guard let data = try? await perform(request("GET", "v1/models")),
+              let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return (reply["data"] as? [[String: Any]])?.first?["id"] as? String
+    }
+
+    func request(_ method: String, _ path: String) -> URLRequest {
         var request = URLRequest(url: address.appending(path: path))
         request.httpMethod = method
         request.timeoutInterval = TimeInterval(timeLimit.components.seconds) + 1
@@ -155,19 +173,20 @@ struct HermesReader: MealReader {
         return request
     }
 
-    private func ask(_ system: String, _ content: Any) async throws -> String {
+    func ask(_ system: String, _ content: Any) async throws -> String {
         // Without an id of its own, Hermes continues the chat that began with the same words.
         let id = "healthr-" + UUID().uuidString
         var request = request("POST", "v1/chat/completions")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(id, forHTTPHeaderField: "X-Hermes-Session-Id")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": "hermes-agent",
+            "model": model,
             "messages": [["role": "system", "content": system], ["role": "user", "content": content]]
         ])
         try await chats.add(id)
         let result: Result<Data, Error>
         do { result = .success(try await perform(request)) } catch { result = .failure(error) }
+        await chats.answered(id)
         await delete(id)
         let data = try result.get()
         let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -213,7 +232,11 @@ struct HermesReader: MealReader {
 
     /// Nil when the list does not fit. Foods of 0 grams are dropped, not refused.
     static func checked(_ answer: String) -> [Food]? {
-        guard let list = object(answer)?["foods"] as? [[String: Any]], list.count <= 40 else { return nil }
+        object(answer)?["foods"].flatMap { checked(list: $0) }
+    }
+
+    static func checked(list: Any) -> [Food]? {
+        guard let list = list as? [[String: Any]], list.count <= 40 else { return nil }
         var foods: [Food] = []
         for item in list {
             guard let name = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -236,3 +259,16 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 private let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
 
 let hermesNetwork: HermesSend = { try await session.data(for: $0) }
+
+let hermesLines: HermesLines = { request in
+    let (bytes, response) = try await session.bytes(for: request)
+    return (response, AsyncThrowingStream { continuation in
+        let reading = Task {
+            do {
+                for try await line in bytes.lines { continuation.yield(line) }
+                continuation.finish()
+            } catch { continuation.finish(throwing: error) }
+        }
+        continuation.onTermination = { _ in reading.cancel() }
+    })
+}
