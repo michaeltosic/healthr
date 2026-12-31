@@ -1,6 +1,6 @@
 # healthr
 
-healthr is a SwiftUI app for iPhone and iPad that logs meals, shows your numbers and works offline. Until a Hermes or a store is connected, or Apple Health is read, it shows a demo with invented numbers, a made-up host and a sample meal. A [home store](#your-own-store) of your own can keep a second copy of the diary. It has no widgets yet.
+healthr is a SwiftUI app for iPhone and iPad that logs meals, shows your numbers and works offline. Until a Hermes or a store is connected, or Apple Health is read, it shows a demo with invented numbers, a made-up host and a sample meal. A [home store](#your-own-store) of your own can keep a second copy of the diary. Any block of Home can be a [widget](#blocks-and-widgets).
 
 To build it and put it on your own iPhone or iPad, follow [Install healthr from your Mac](docs/install.md).
 
@@ -34,7 +34,19 @@ Once you have a goal, a meal you are about to log says whether it fits. What thi
 
 ## Your numbers on Home
 
-Home shows protein, calories, sleep, bedtime, steps, weight and meals logged as blocks. A block opens as a card: today against its goal, with the meals behind a food number; the trend over 14 or 28 days, read by sliding; or a Pareto of the missed days by weekday (weight: the gain by month), largest first, with the running share and an 80% line. Only days that are over are counted, and a Pareto needs 7 of them. **Edit Home** moves, resizes, removes and adds blocks, and starting over can be undone. The food goal is the one said in words; other goals are set on their number's card.
+Home shows protein, calories, sleep, bedtime, steps, weight and meals logged as blocks. A block opens as a card: today against its goal, with the meals behind a food number; the trend over 14 or 28 days, read by sliding; or a Pareto of the missed days by weekday (weight: the gain by month), largest first, with the running share and an 80% line. Only days that are over are counted, and a Pareto needs 7 of them. The goal band at the top is a block too. **Edit Home** moves, resizes, removes and adds blocks, and removing one and starting over can be undone. The food goal is the one said in words; other goals are set on their number's card.
+
+## Blocks and widgets
+
+A block is one saved description: a number with a face (today, trend or Pareto) and a size, or one to three parts. The parts are a number, a gauge, what is left to the goal, a line, a Pareto, your last meal photos, the goal band and a host's note. A gauge and what is left need a goal that fills up, so bedtime and weight have neither. Home and the widget draw the same description.
+
+- On a number's card, or in Edit Home, switch **Widget** on. The widget may show a face of its own and carry a **Grab** button.
+- iOS lets no app place a widget. Touch and hold the Home Screen, tap Edit, then Add Widget, and choose healthr in the small or medium size. Then touch and hold the widget, tap Edit Widget and pick the block.
+- Tapping a widget opens its block. A small widget shows as many parts as fit, from the first.
+- Widgets are redrawn after each change. While the iPhone is locked they show the last values the app could read.
+- Removing a block that a widget shows says so first, and can be undone.
+
+A sentence in the field, such as “show my protein as a gauge”, asks your host for a block. The app checks what comes back, draws it and adds it only if you say yes. Without a host it says that a sentence needs one and opens the list of parts to pick from; when no part can show what you asked for, it says so. The demo's made-up host knows only a few words.
 
 ## Apple Health
 
@@ -84,7 +96,7 @@ Which write wins: every record has a version, and a phone sends the version it l
 Any agent can read your meals and work with them, each with a key of its own. In the app, open the profile and, under Agents, add one. Its key is shown once and the store keeps only a fingerprint of it. `.venv/bin/python store/healthr_store.py agent <name>` does the same on the store's computer.
 
 - Give the agent the store's address and its key. `today` is one call with the goal, what was eaten, what is left and the next meal; `plate_check` counts a plate before it is eaten, with the same table and suggestions as the app. It reads `GET /v1/agent/guide`, or the resource `healthr://guide` over MCP (streamable HTTP at `/mcp`), which lists every tool with a worked example.
-- It can read days and changes, add and correct meals, comment, put up one card with a question or a result, offer, change and remove blocks on Home, and undo its own changes. It can also propose a goal, write advice for your next meal and write one insight. Each has a switch: Read, Comment, Correct, Add blocks, Apple Health numbers, Propose goals, Write advice and Write insights; the last four start off. There are no photos to give it: they stay on your phone.
+- It can read days and changes, add and correct meals, comment, put up one card with a question or a result, offer (the same numbers and parts a block is made of; one that cannot be drawn is refused with the reason), change and remove blocks on Home, and undo its own changes. It can also propose a goal, write advice for your next meal and write one insight. Each has a switch: Read, Comment, Correct, Add blocks, Apple Health numbers, Propose goals, Write advice and Write insights; the last four start off. There are no photos to give it: they stay on your phone.
 - A proposed goal counts only after you press Set goal. Advice shows on Home, on the card of a meal you are about to log and in that meal's reminder; an insight shows on the goal card. Each names its agent, is plain text of at most 200 characters, and replaces what that agent wrote there before. A reminder carries advice the app had fetched when it was scheduled.
 - `profile/skills` holds three short skills (set a goal, advise before a meal, write an insight), which the store also serves as `healthr://skills/<name>` and `GET /v1/agent/skills/<name>`. The store reads them, `healthr/bls.tsv` and `healthr/food_rules.json`, so run it from a full copy of this repository.
 - Every change carries the agent's name and can be undone for 30 days, under What agents did. A meal you corrected, an agent changes only after you answer Yes to a card that shows that exact change. A new agent key works at once; switching Connected off refuses it at once, and on again lets the same key back in.

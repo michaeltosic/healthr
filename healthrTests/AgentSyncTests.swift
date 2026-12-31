@@ -87,7 +87,7 @@ final class AgentSyncTests: XCTestCase {
         let offer = try XCTUnwrap(store.snapshot.agentCard)
         XCTAssertEqual(offer.question, "Add a Steps block to Home?")
         store.update { $0.answer(card: offer.id, "Add") }
-        XCTAssertEqual(store.snapshot.home.count, 8)
+        XCTAssertEqual(store.snapshot.home.count, 9)
         XCTAssertEqual(store.snapshot.home.last.map { [$0.number, $0.face] }, ["steps", "trend"])
         XCTAssertEqual(try store.waiting().first { $0.key == "cards/" + offer.id.uuidString }?.base, 3)
         let result = try XCTUnwrap(store.snapshot.agentCard)
@@ -198,10 +198,10 @@ final class AgentSyncTests: XCTestCase {
 
     func testAnAgentsChangeToAFirstBlockKeepsTheOthersOnHome() async throws {
         var store = try await connected()
-        var block = Snapshot.firstHome[0]
+        var block = Snapshot.firstHome[1]
         block.face = "trend"
         try store.take([try record("blocks", block.id.uuidString, 9, block)])
         XCTAssertEqual(store.snapshot.home.map(\.id), Snapshot.firstHome.map(\.id))
-        XCTAssertEqual(store.snapshot.home.first?.face, "trend")
+        XCTAssertEqual(store.snapshot.home[1].face, "trend")
     }
 }

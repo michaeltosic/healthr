@@ -16,8 +16,8 @@ This builds healthr from its source and puts it on your own iPhone or iPad with 
 
 2. Open `healthr.xcodeproj` in Xcode.
 3. In Xcode, open Settings, then Apple Accounts, and add your account.
-4. Select the project, then the `healthr` target, then Signing & Capabilities. Turn on "Automatically manage signing" and choose your team. A free account shows as "Personal Team".
-5. In the same place, change the Bundle Identifier from `org.healthr.app` to one of your own, such as your name in reverse domain form followed by `.healthr`. Apple registers each identifier to one team.
+4. Select the project, then the `healthr` target, then Signing & Capabilities. Turn on "Automatically manage signing" and choose your team. A free account shows as "Personal Team". Do the same for the `healthrWidgets` target.
+5. Select the project itself, then Build Settings, and change `HEALTHR_BUNDLE_ID` from `org.healthr.app` to an identifier of your own, such as your name in reverse domain form followed by `.healthr`. The widgets' identifier and the storage the app shares with them follow it. Apple registers each identifier to one team.
 6. Connect the iPhone and confirm that it may trust the Mac. On the iPhone, open Settings, then Privacy & Security, then Developer Mode, switch it on and restart. The switch appears once the Mac and the iPhone have been connected.
 7. In Xcode, choose your iPhone as the run destination and press Run.
 8. If iOS says the developer is not trusted, open Settings, then General, then VPN & Device Management, tap your account and choose Trust. Then open healthr again.
@@ -27,7 +27,7 @@ Xcode writes your team and identifier into `healthr.xcodeproj/project.pbxproj`. 
 ## With a free account
 
 - The app stops opening 7 days after you install it. Press Run again to renew it.
-- At most 3 devices, 3 apps on each device and 10 new identifiers in 7 days.
+- At most 3 devices, 3 apps on each device and 10 new identifiers in 7 days. healthr takes two: the app and its widgets.
 - No TestFlight.
 
 Apple's capability list gives free accounts HealthKit, which healthr uses. If Xcode still refuses the signing because of HealthKit background delivery, remove `com.apple.developer.healthkit.background-delivery` from `healthr/healthr.entitlements`. Apple Health is then read when you open the app.

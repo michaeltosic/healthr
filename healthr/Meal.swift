@@ -248,51 +248,7 @@ extension Snapshot {
     }
 }
 
-extension LocalStore {
-    /// Does nothing when the id is already there, so a draft that was logged but not yet removed
-    /// cannot count twice.
-    mutating func log(_ plate: Plate, id: UUID = UUID(), areaID: UUID, makerID: UUID, time: Date,
-                      words: String = "", photos: [UUID] = [], at now: Date = Date()) {
-        update(at: now) { snapshot in
-            guard !snapshot.entries.contains(where: { $0.id == id }) else { return }
-            if !snapshot.areas.contains(where: { $0.id == areaID }) {
-                snapshot.areas.append(Area(id: areaID, name: "Food", color: "pink", kinds: ["meal"]))
-            }
-            snapshot.entries.append(Entry(id: id, areaID: areaID, time: time, kind: "meal", values: plate.values,
-                                          words: words, photos: photos, makerID: makerID, earlierVersionID: nil,
-                                          meal: [MealVersion(plate: plate, time: now, makerID: makerID)]))
-            snapshot.remember(plate)
-        }
-    }
-
-    /// The earlier plate stays beside the new one.
-    mutating func change(_ id: UUID, to plate: Plate, makerID: UUID, by: String? = nil, photos: [UUID]? = nil,
-                         at now: Date = Date()) {
-        update(at: now) { snapshot in
-            guard let index = snapshot.entries.firstIndex(where: { $0.id == id }),
-                  snapshot.entries[index].meal?.last?.plate != plate else { return }
-            snapshot.entries[index].meal?.append(MealVersion(plate: plate, time: now, makerID: makerID, by: by))
-            snapshot.entries[index].values = plate.values
-            if let photos { snapshot.entries[index].photos = photos }
-            snapshot.remember(plate)
-        }
-    }
-
-    mutating func undoMealChange(_ id: UUID) {
-        update { snapshot in
-            guard let index = snapshot.entries.firstIndex(where: { $0.id == id }),
-                  let versions = snapshot.entries[index].meal, versions.count > 1 else { return }
-            snapshot.entries[index].meal?.removeLast()
-            snapshot.entries[index].values = versions[versions.count - 2].plate.values
-        }
-    }
-
-    mutating func remove(entry id: UUID) {
-        update { $0.entries.removeAll { $0.id == id } }
-    }
-}
-
-private extension Snapshot {
+extension Snapshot {
     mutating func remember(_ plate: Plate) {
         var memory = foodMemory ?? FoodMemory()
         for item in plate.items {

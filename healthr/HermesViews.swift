@@ -54,6 +54,8 @@ let storeKeychain = KeychainItem<StoreLink>(service: "org.healthr.store")
 final class Meals {
     /// One instance, so that each queue file has a single writer.
     static let shared = Meals()
+    /// Called after the diary changes. Static, so that setting it does not start a diary on a locked device.
+    static var changed: (@MainActor () -> Void)?
 
     private(set) var reader: HermesReader?
     private(set) var queue: ReadingQueue?
@@ -171,6 +173,7 @@ final class Meals {
             store = LocalStore()
             if demo, let table { save { $0.addDemoMeals(table: table, areaID: Self.food, makerID: Self.person) } }
         }
+        Self.changed?()
         Task {
             do { known = try await products.kept() } catch { problem = error.localizedDescription }
         }
@@ -192,6 +195,7 @@ final class Meals {
             return false
         }
         removeUnusedPhotos()
+        Self.changed?()
         // A pass under way picks the change up itself.
         if link != nil && syncPass == nil { Task { await sync() } }
         return true
@@ -248,6 +252,20 @@ final class Meals {
     }
 
     func photo(_ id: UUID) -> URL { photos.appendingPathComponent(id.uuidString + ".jpg") }
+
+    @ObservationIgnored private var thumbnails: [UUID: Data] = [:]
+
+    /// Small pictures of the last three meals that have one, newest first.
+    var recentPhotos: [Data] {
+        let ids = (store?.snapshot.entries ?? []).filter { $0.kind == "meal" && !$0.photos.isEmpty }
+            .sorted { $0.time > $1.time }.prefix(3).compactMap(\.photos.first)
+        return ids.compactMap { id in
+            if let found = thumbnails[id] { return found }
+            let made = thumbnail(of: photo(id))
+            thumbnails[id] = made
+            return made
+        }
+    }
 
     /// Writes meals, goals, Home's blocks and every meal photo into one file. Drafts that are not
     /// logged, settings and the keys stay here.

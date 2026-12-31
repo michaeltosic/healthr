@@ -233,8 +233,9 @@ final class NumbersTests: XCTestCase {
     func testEditingHomeAndStartingOver() {
         var store = LocalStore()
         let first = store.snapshot.home
-        XCTAssertEqual(first.map { "\($0.number!) \($0.face) \($0.size)" },
-                       ["protein today 1", "kcal today 1", "sleep trend 2", "protein pareto 2",
+        // The goal band is a block too, so that it can be a widget.
+        XCTAssertEqual(first.map { "\($0.number ?? $0.parts.joined()) \($0.face) \($0.size)" },
+                       ["goal parts 2", "protein today 1", "kcal today 1", "sleep trend 2", "protein pareto 2",
                         "steps today 1", "asleep today 1", "weight trend 2"])
         store.update { $0.editHome { $0.removeAll() } }
         XCTAssertEqual(store.snapshot.home, [])

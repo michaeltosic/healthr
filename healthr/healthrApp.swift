@@ -14,6 +14,9 @@ struct HealthrApp: App {
         }
         // Asked at each send, after `diary` has found the device unlocked.
         Health.shared.home = { Meals.shared.link.map { StoreDays(link: $0) } }
+        Health.shared.changed = { WidgetFeed.publish() }
+        // The diary also changes while Meals.shared is being made, so publishing waits until it is there.
+        Meals.changed = { Task { WidgetFeed.publish() } }
         Health.shared.observe()
     }
 
@@ -55,7 +58,11 @@ struct HomeFrame: View {
     @State private var numberFace = "today"
     /// The agent that offered the block the number card was opened from.
     @State private var shownBy: String?
+    /// The block the number card was opened from, which its Widget face makes a widget of.
+    @State private var shownBlock: UUID?
     @State private var selectedBlock: UUID?
+    @State private var placed: Set<UUID> = []
+    @State private var partsNote: String?
     @ScaledMetric(relativeTo: .largeTitle) private var headlineSize = 32.0
     @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 54.0
 
@@ -133,6 +140,16 @@ struct HomeFrame: View {
             }
             // The store's link. Any page or app can open one, so nothing is sent before the person agrees.
             .onOpenURL { url in
+                // A widget's own links. "home" is that of a widget whose block is gone.
+                if url.scheme == "healthr" && url.host() == "home" { return flow.finish() }
+                if url.scheme == "healthr" && url.host() == "block" {
+                    if let id = UUID(uuidString: url.lastPathComponent),
+                       let block = meals.store?.snapshot.home.first(where: { $0.id == id }) {
+                        flow.finish()
+                        tap(block)
+                    }
+                    return
+                }
                 do { pairing = try PairLink(url) } catch { storageError = error.localizedDescription }
             }
             .alert("Connect to this store?", isPresented: Binding(
@@ -164,6 +181,12 @@ struct HomeFrame: View {
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }
             }
+            .onChange(of: meals.host.noParts) {
+                partsNote = "\(HostChat.noPart) These are the parts."
+                if current != .parts { open(.parts) }
+            }
+            // The widgets' copy may be older than the diary.
+            .onAppear { WidgetFeed.publish() }
             // Apple Health follows a meal as soon as it is logged, corrected or taken back.
             .onChange(of: meals.store?.snapshot.entries) {
                 Task { await health.sync() }
@@ -214,11 +237,8 @@ struct HomeFrame: View {
                     Text(health.reads.isEmpty ? "DEMO · INVENTED DATA" : "DEMO MEALS · INVENTED").font(.caption).foregroundStyle(.secondary)
                 }
                 Text(daySentence(goal: todaysGoal, eaten: eatenToday)).font(.system(size: headlineSize, weight: .light))
-                Button { goalDraft = GoalDraft(); open(.goal) } label: {
-                    GoalBand(goal: todaysGoal, eaten: eatenToday)
-                        .padding().frame(maxWidth: .infinity, alignment: .leading)
-                        .background(panel, in: RoundedRectangle(cornerRadius: 24))
-                }.buttonStyle(.plain)
+                // The goal band stands above today's meals while it is the first block.
+                if let first = blocks.first, first.isGoal { homeBlocks([first]) }
                 // Advice runs out by the clock alone.
                 TimelineView(.everyMinute) { context in
                     if let advice = meals.store?.snapshot.advice(at: context.date) {
@@ -233,11 +253,7 @@ struct HomeFrame: View {
                 ForEach(today) { entry in
                     Button { show(.logged(entry.id)) } label: { MealRow(meal: entry) }.buttonStyle(.plain)
                 }
-                NumberBlocks(figures: figures, selected: current == .blocks ? selectedBlock : nil) { block in
-                    if current == .blocks { selectedBlock = block.id; return }
-                    guard let metric = block.number.flatMap(Metric.init(rawValue:)) else { return }
-                    showNumber(metric, block.face, by: block.by)
-                }.id("blocks")
+                homeBlocks(blocks.first?.isGoal == true ? Array(blocks.dropFirst()) : blocks).id("blocks")
                 if meals.lastLog != nil {
                     Button("Undo last log", action: meals.undoLog).frame(minHeight: 44)
                 }
@@ -271,6 +287,27 @@ struct HomeFrame: View {
         // For pictures of the lower blocks, which checks without touch cannot scroll to.
         .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-home-bottom") ? .bottom : .top)
         #endif
+    }
+
+    private var blocks: [Block] { meals.store?.snapshot.home ?? Snapshot.firstHome }
+
+    private func homeBlocks(_ blocks: [Block]) -> some View {
+        HomeBlocks(blocks: blocks, figures: figures, selected: current == .blocks ? selectedBlock : nil) { block in
+            if current == .blocks { selectedBlock = block.id } else { tap(block) }
+        }
+    }
+
+    /// Opens what a block is about: its number's card, the goal, the diary for photos or the host's words.
+    private func tap(_ block: Block) {
+        let part = block.parts.compactMap(Part.init).first
+        if block.isGoal {
+            goalDraft = GoalDraft()
+            open(.goal)
+        } else if let metric = block.metric ?? block.parts.compactMap(Part.init).compactMap(\.metric).first {
+            showNumber(metric, block.number == nil ? "today" : block.face, block: block)
+        } else {
+            open(part?.kind == .note ? .answer : .diary)
+        }
     }
 
     private var dock: some View {
@@ -347,6 +384,10 @@ struct HomeFrame: View {
             words = ""
             proposeGoal(sentence, own: draft)
             if current != .goal { open(.goal) }
+        } else if Spoken.asksForBlock(sentence) && !meals.host.there {
+            words = ""
+            partsNote = "A sentence needs a host. Pick the parts instead."
+            if current != .parts { open(.parts) }
         } else if isForHost(sentence) {
             words = ""
             if current != .answer && current != .chats { open(.answer) }
@@ -406,16 +447,18 @@ struct HomeFrame: View {
 
     private var todaysGoal: Macros? { meals.store?.snapshot.goal(on: Date()).map { Macros(values: $0.values) } }
     private var eatenToday: Macros { figures.food(on: Date()) ?? Macros() }
-    private var figures: Figures {
-        Figures(health: health.days, reads: health.reads, snapshot: meals.store?.snapshot ?? Snapshot(),
-                real: !meals.demo, countsFrom: meals.demo ? nil : health.countsFrom)
-    }
+    private var figures: Figures { WidgetFeed.figures() }
 
-    private func showNumber(_ metric: Metric, _ face: String, by maker: String? = nil) {
-        shownBy = maker
+    private func showNumber(_ metric: Metric, _ face: String, block: Block? = nil, by maker: String? = nil) {
+        shownBy = block?.by ?? maker
+        shownBlock = block?.id
         shown = metric
         numberFace = face
         open(.number)
+    }
+
+    private func editHome(_ edit: (inout [Block]) -> Void) {
+        if !meals.save({ $0.update { $0.editHome(edit) } }) { storageError = meals.problem }
     }
 
     private func setGoal() {
@@ -479,7 +522,7 @@ struct HomeFrame: View {
             // A new answer on the goal card shows from the top; a stepper press must not scroll.
             .id(card == .goal ? goalAnswers : 0)
             Divider()
-            if card == .number { FacePicker(face: $numberFace).padding(.horizontal).padding(.top, 8) }
+            if card == .number { FacePicker(face: $numberFace, widget: blocks.contains { $0.id == shownBlock || $0.metric == shown }).padding(.horizontal).padding(.top, 8) }
             if card == .meal {
                 MealFoot(session: meal, done: finishMeal)
             } else {
@@ -506,6 +549,15 @@ struct HomeFrame: View {
             AnswerCard(meals: meals, accent: accent, figures: figures, openDraft: { show(.draft($0)) }, logAsFood: logAsFood)
         case .number:
             if let shownBy { Text("Added by \(shownBy)").font(.caption).foregroundStyle(.secondary) }
+            if numberFace == "widget" {
+                if let block = blocks.first(where: { $0.id == shownBlock }) ?? blocks.first(where: { $0.metric == shown }) {
+                    WidgetSection(block: block, figures: figures, placed: placed.contains(block.id)) { body in
+                        editHome { home in
+                            if let index = home.firstIndex(where: { $0.id == block.id }) { body(&home[index]) }
+                        }
+                    }
+                }
+            } else {
             NumberCard(metric: shown, face: numberFace, figures: figures,
                        turnOn: { kind in Task { await health.turnOn(kind) } },
                        setGoal: { value, gain in
@@ -515,10 +567,15 @@ struct HomeFrame: View {
                        },
                        open: { show(.logged($0)) })
                 .id(shown)
-        case .blocks:
-            EditHomeCard(home: meals.store?.snapshot.home ?? Snapshot.firstHome, selected: $selectedBlock) { edit in
-                if !meals.save({ $0.update { $0.editHome(edit) } }) { storageError = meals.problem }
             }
+        case .blocks:
+            EditHomeCard(home: blocks, figures: figures, placed: placed, selected: $selectedBlock, edit: editHome) {
+                partsNote = nil
+                open(.parts)
+            }
+            .task { placed = await WidgetFeed.placed() }
+        case .parts:
+            PartsCard(note: partsNote, figures: figures) { shape in editHome { $0.append(Block(shape: shape)) } }
         case .health:
             HealthCard(health: health, connected: !meals.demo)
         case .profile:
@@ -555,6 +612,14 @@ struct HomeFrame: View {
             GoalCard(goal: meals.store?.snapshot.goal(on: Date()), eaten: eatenToday, note: goalNote, draft: $goalDraft,
                      insight: meals.store?.snapshot.agentInsight ?? meals.store?.snapshot.cards.last { $0.by == nil && $0.result != nil },
                      figures: figures, showNumber: { showNumber($0, $1, by: $2) }, undo: undoGoal, logAsFood: logAsFood)
+            if let block = blocks.first(where: \.isGoal) {
+                WidgetSection(block: block, figures: figures, placed: placed.contains(block.id)) { body in
+                    editHome { home in
+                        if let index = home.firstIndex(where: \.isGoal) { body(&home[index]) }
+                    }
+                }
+                .task { placed = await WidgetFeed.placed() }
+            }
         }
     }
 
@@ -621,6 +686,7 @@ struct HomeFrame: View {
         switch card {
         case .number: return shown.title
         case .blocks: return "Edit Home"
+        case .parts: return "Parts"
         case .health: return "Apple Health"
         case .about: return "Credits and privacy"
         case .answer, .chats: return "Chat"

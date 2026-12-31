@@ -42,8 +42,15 @@ EPOCH_2001 = 978_307_200
 FOOD_AREA = "00000000-0000-0000-0000-000000000001"
 NUMBERS = {"protein": "Protein", "kcal": "Calories", "sleep": "Sleep", "asleep": "Asleep by", "steps": "Steps",
            "weight": "Weight", "meals": "Meals logged"}
+# Parts of a composed block, as Part in the app reads them: those filled by a number, and those that stand alone.
+NUMBER_PARTS = ("number", "gauge", "left", "line", "pareto")
+PLAIN_PARTS = {"photos": "Meal photos", "goal": "Goal band"}
+NOTE_LIMIT = 140
+# The goal band. Removing it saves it with the face "off", so that the app can tell that from a Home saved before
+# the band was a block.
+GOAL_BLOCK = "00000000-0000-0000-0001-000000000007"
 # Mirrors Snapshot.firstHome in the app: what Home shows until it is changed, which the store is not sent.
-FIRST_HOME = {
+FIRST_HOME = {GOAL_BLOCK: {"id": GOAL_BLOCK, "face": "parts", "size": 2, "parts": ["goal"], "widget": False}} | {
     f"00000000-0000-0000-0001-{n:012d}": {"id": f"00000000-0000-0000-0001-{n:012d}", "number": number, "face": face,
                                           "size": size, "parts": [], "widget": False}
     for n, (number, face, size) in enumerate((
@@ -177,8 +184,9 @@ class ReadCard(Args):
 
 
 class OfferBlock(Args):
-    number: Literal["protein", "kcal", "sleep", "asleep", "steps", "weight", "meals"]
-    face: Literal["today", "trend", "pareto"] = "today"
+    number: Literal["protein", "kcal", "sleep", "asleep", "steps", "weight", "meals"] | None = None
+    face: Literal["today", "trend", "pareto"] | None = None
+    parts: list[str] | None = None
     size: Literal[1, 2] = 1
     reason: Words | None = None
 
@@ -197,6 +205,44 @@ class RemoveBlock(Args):
 
 class Undo(Args):
     change: int = Field(ge=1)
+
+
+def part_title(part):
+    """A part's name for the person, or a refusal that says why it cannot be drawn."""
+    kind, colon, rest = part.partition(":")
+    if kind == "note":
+        words = rest.strip()
+        if not words or len(words) > NOTE_LIMIT:
+            raise Refused(f'A note needs 1 to {NOTE_LIMIT} characters after "note:".')
+        return "A note"
+    if kind in PLAIN_PARTS and not colon:
+        return PLAIN_PARTS[kind]
+    if kind not in NUMBER_PARTS or rest not in NUMBERS:
+        raise Refused(f'"{part}" is no part. The parts are {", ".join(NUMBER_PARTS)}, each with a number such as '
+                      f'"gauge:protein" ({", ".join(NUMBERS)}); photos; goal; and "note:" followed by your words.')
+    if kind in ("gauge", "left") and rest in ("asleep", "weight"):
+        raise Refused(f"{NUMBERS[rest]} has no goal to fill toward, so it takes no gauge and no left. "
+                      f'Send "number:{rest}" or "line:{rest}".')
+    return f"{NUMBERS[rest]} left" if kind == "left" else f"{NUMBERS[rest]} {kind}"
+
+
+def parts_title(parts, size):
+    if not 1 <= len(parts) <= 3:
+        raise Refused("A block holds 1 to 3 parts.")
+    titles = [part_title(part) for part in parts]
+    if len(parts) > 1 and "goal" in parts:
+        raise Refused("The goal band stands alone in its block.")
+    if len(parts) == 3 and size != 2:
+        raise Refused("Three parts need size 2.")
+    return ", ".join(titles)
+
+
+def block_title(data):
+    if data.get("number"):
+        return NUMBERS.get(data["number"], "one")
+    if data.get("parts") == ["goal"]:
+        return "Your goal"
+    return ", ".join("A note" if part.startswith("note:") else part_title(part) for part in data.get("parts", []))
 
 
 def uid():
@@ -290,7 +336,7 @@ def view(key, record, zone):
         if kind == "entries":
             return entry_view(record, zone)
         return {"id": data["id"], "version": record["version"], "number": data.get("number"), "face": data["face"],
-                "size": data["size"]}
+                "size": data["size"], "parts": data.get("parts", [])}
     if kind in ("events", "cards"):
         if data is None or data.get("makerID") != agent_id(key):
             return None
@@ -496,7 +542,8 @@ class Door:
         with self.store._open() as db:
             blocks = self._blocks(db)
         return {"blocks": [{"id": i, "version": v, "number": d.get("number"), "face": d["face"], "size": d["size"],
-                            "corrected_by_person": c} for i, (d, v, c) in blocks.items()]}
+                            "parts": d.get("parts", []), "corrected_by_person": c}
+                           for i, (d, v, c) in blocks.items() if d["face"] != "off"]}
 
     def _read_card(self, key, args):
         found = self.store.record("cards", args.id)
@@ -684,15 +731,24 @@ class Door:
                               entryID=args.entry, detail=detail, change=change)
 
     def _offer_block(self, key, args):
+        if (args.number is None) == (args.parts is None):
+            raise Refused('Send a number or parts, one of the two, such as {"number": "protein"} or '
+                          '{"parts": ["gauge:protein"]}.')
+        if args.number:
+            block = {"number": args.number, "face": args.face or "today", "size": args.size, "parts": []}
+            question = f"Add a {NUMBERS[args.number]} block to Home?"
+        else:
+            if args.face:
+                raise Refused("face belongs to a number block. Send parts without it.")
+            block = {"face": "parts", "size": args.size, "parts": args.parts}
+            question = f"Add this block to Home? {parts_title(args.parts, args.size)}"
         with self.store._tx() as db:
-            return self._card(db, key, question=args.reason or f"Add a {NUMBERS[args.number]} block to Home?",
-                              choices=["Add", "Not now"],
-                              block={"number": args.number, "face": args.face, "size": args.size})
+            return self._card(db, key, question=args.reason or question, choices=["Add", "Not now"], block=block)
 
     def _own_block(self, db, args):
         """The block an agent may write, checked inside the write, so that nothing lands in between."""
         blocks = self._blocks(db)
-        if args.id not in blocks:
+        if args.id not in blocks or blocks[args.id][0]["face"] == "off":
             raise Refused(f"Home has no block with the id {args.id}. Take an id from read_blocks.")
         data, version, corrected = blocks[args.id]
         if version != args.version:
@@ -711,12 +767,18 @@ class Door:
                           "number: for another number, offer a new block with offer_block.")
         with self.store._tx() as db:
             data = self._own_block(db, args)
+            if not data.get("number"):
+                if args.face:
+                    raise Refused("A block of parts has no face. Send size only, or offer another with offer_block.")
+                parts_title(data.get("parts", []), args.size)
             data.update({k: v for k, v in (("face", args.face), ("size", args.size)) if v is not None})
             return self._write(db, key, "blocks", args.id, data)
 
     def _remove_block(self, key, args):
         with self.store._tx() as db:
-            self._own_block(db, args)
+            data = self._own_block(db, args)
+            if args.id == GOAL_BLOCK:
+                return self._write(db, key, "blocks", args.id, {**data, "face": "off"})
             return self._write(db, key, "blocks", args.id, None)
 
     def _undo(self, key, args):
@@ -858,8 +920,9 @@ def describe(kind, before, after, zone):
         what = "Offered a block" if data.get("block") else "Asked" if data.get("question") else "Told you"
         return f"{'Took back: ' if after is None else ''}{what}: {data.get('question') or data.get('result')}"
     if kind == "blocks":
-        title = NUMBERS.get(data.get("number"), "one")
-        return f"{'Removed' if after is None else 'Restored' if before is None else 'Changed'} a block: {title}"
+        removed = after is None or after.get("face") == "off"
+        restored = before is None or before.get("face") == "off"
+        return f"{'Removed' if removed else 'Restored' if restored else 'Changed'} a block: {block_title(data)}"
     return "Changed the diary"
 
 
@@ -958,8 +1021,8 @@ TOOLS = {
         {"mark": 42, "more": False, "events": [{"mark": 42, "what": "changed", "kind": "entries", "id": ENTRY,
          "by": "phone", "data": {"id": ENTRY, "version": 42}}]}),
     "read_blocks": _tool(
-        "read", Nothing, "The number blocks on Home, with the version to send when changing one.", {},
-        {"blocks": [{"id": BLOCK, "version": 0, "number": "protein", "face": "pareto", "size": 2}]}),
+        "read", Nothing, "The blocks on Home, with the version to send when changing one.", {},
+        {"blocks": [{"id": BLOCK, "version": 0, "number": "protein", "face": "pareto", "size": 2, "parts": []}]}),
     "add_entry": _tool(
         "correct", AddEntry, "Log a meal the person ate. Foods and grams only; time is when it was eaten (ISO 8601), "
         "now if left out; share is how much of it was eaten, 1 for all.",
@@ -978,11 +1041,15 @@ TOOLS = {
     "read_card": _tool("comment", ReadCard, "Whether the person answered your card, and what they said.", {"id": CARD},
                        {"id": CARD, "answered": True, "answer": "Yes"}),
     "offer_block": _tool(
-        "add_blocks", OfferBlock, "Offer a number block for Home as a card with Add and Not now. number is one of "
-        + ", ".join(NUMBERS) + "; face is today, trend or pareto; size 1 or 2.",
+        "add_blocks", OfferBlock, "Offer a block for Home as a card with Add and Not now; the person can also make "
+        "it a widget. Send number (" + ", ".join(NUMBERS) + ") with face today, trend or pareto, or instead parts: "
+        "1 to 3 of " + ", ".join(NUMBER_PARTS) + ", each followed by a number as in gauge:protein (no gauge or left "
+        f"of asleep or weight), or photos, goal (alone), or note: with up to {NOTE_LIMIT} characters. size is 1 or 2; "
+        "three parts need 2.",
         {"number": "protein", "face": "trend", "size": 2}, {**WRITTEN, "id": CARD}),
-    "change_block": _tool("add_blocks", ChangeBlock, "Change the face or size of a block on Home.",
-                          {"id": OWN_BLOCK, "version": 7, "face": "trend"}, {**WRITTEN, "id": OWN_BLOCK}),
+    "change_block": _tool("add_blocks", ChangeBlock, "Change the face or size of a block on Home. A block of parts "
+                          "has no face.",
+                          {"id": OWN_BLOCK, "version": 7, "face": "trend"}, {**WRITTEN, "id": BLOCK}),
     "remove_block": _tool("add_blocks", RemoveBlock, "Take a block off Home. undo brings it back.",
                           {"id": OWN_BLOCK, "version": 7}, {**WRITTEN, "id": OWN_BLOCK}),
     "undo": _tool(None, Undo, "Undo your own change from the last 30 days, by the change number a write returned.",

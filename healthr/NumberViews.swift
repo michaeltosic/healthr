@@ -1,211 +1,9 @@
 import SwiftUI
 import Charts
 
-extension Metric {
-    var color: Color {
-        switch self {
-        case .protein: return .pink
-        case .kcal: return .primary
-        case .sleep: return .indigo
-        case .asleep: return .purple
-        case .steps: return .green
-        case .weight: return .teal
-        case .meals: return .brown
-        }
-    }
-}
-
-private let faces = [("today", "Today"), ("trend", "Trend"), ("pareto", "Pareto")]
-
-/// Why a number has nothing to show, or nil when it has.
-private func missing(_ metric: Metric, _ values: DayValues, _ figures: Figures) -> String? {
-    guard values.isEmpty else { return nil }
-    if let kind = HealthKind(metric), !figures.demo, !figures.reads.contains(kind) {
-        // Food still comes from the diary.
-        return kind == .food ? "Nothing logged yet." : "Off. Turn on Apple Health to see it."
-    }
-    if metric == .meals { return "Nothing logged yet." }
-    return "Nothing from Apple Health. Check that healthr may read it in the Health app, or none is recorded yet."
-}
-
-/// What today shows: today's value, and for weight the last one weighed.
-private func current(_ metric: Metric, _ values: DayValues, _ figures: Figures) -> Double? {
-    if metric == .weight { return values.max { $0.key < $1.key }?.value }
-    return values[dayKey(figures.now, calendar: figures.calendar)]
-}
-
-private func dayText(_ day: String) -> String {
-    let parts = day.split(separator: "-").compactMap { Int($0) }
-    guard parts.count == 3 else { return day }
-    return "\(parts[2]) \(Pareto.months[parts[1] - 1])"
-}
-
-private func goalLine(_ metric: Metric, _ target: Target?) -> String {
-    guard let target else { return "No goal set" }
-    switch metric {
-    case .asleep: return "by \(metric.text(target.value))"
-    case .weight, .kcal: return "goal \(metric.text(target.value))"
-    default: return "of \(metric.text(target.value))"
-    }
-}
-
-private func trend(_ metric: Metric, _ values: DayValues, _ days: Int, _ figures: Figures) -> Trend {
-    Trend(values, days: days, now: figures.now, calendar: figures.calendar) { figures.target(metric, on: $0) }
-}
-
-private func pareto(_ metric: Metric, _ values: DayValues, _ days: Int, _ figures: Figures) -> Pareto {
-    if metric == .weight {
-        // Without a goal the unwanted direction is up.
-        let gaining = figures.target(.weight, on: figures.now)?.atLeast != true
-        return Pareto.byMonth(values, now: figures.now, gaining: gaining, calendar: figures.calendar)
-    }
-    return Pareto.byWeekday(values, days: days, now: figures.now, calendar: figures.calendar) {
-        figures.target(metric, on: $0)
-    }
-}
-
-/// Why a Pareto cannot be drawn, or nil when it can.
-private func paretoNote(_ metric: Metric, _ found: Pareto, _ days: Int, _ figures: Figures) -> String? {
-    if metric == .weight {
-        if found.counted < 2 { return "Too few months so far. Weight by month needs 2 with a weighing." }
-        return found.bars.isEmpty ? "No month moved away from your goal." : nil
-    }
-    if figures.target(metric, on: figures.now) == nil { return "Set a goal to see what causes the gap." }
-    if found.counted < enoughDays {
-        return "Only \(found.counted) of the last \(days) days \(found.counted == 1 ? "has" : "have") a number and a goal. A Pareto needs \(enoughDays)."
-    }
-    return found.bars.isEmpty ? "No day missed the goal." : nil
-}
-
-private func topShare(_ found: Pareto) -> (percent: Int, names: String) {
-    let top = found.bars.prefix(2)
-    return (Int(((top.last?.running ?? 0) * 100).rounded()), top.map(\.label).joined(separator: " and "))
-}
-
-private struct LineChart: View {
-    let metric: Metric
-    let found: Trend
-    let goal: Double?
-    var selection: Binding<String?>?
-
-    var body: some View {
-        let chart = Chart {
-            if let goal {
-                RuleMark(y: .value("Goal", goal)).lineStyle(.init(dash: [3, 4])).foregroundStyle(.secondary)
-            }
-            ForEach(found.points, id: \.day) { point in
-                if let value = point.value {
-                    LineMark(x: .value("Day", point.day), y: .value(metric.title, value)).foregroundStyle(metric.color)
-                    // Dots keep a day between two gaps visible.
-                    PointMark(x: .value("Day", point.day), y: .value(metric.title, value)).foregroundStyle(metric.color).symbolSize(14)
-                }
-            }
-            if let day = selection?.wrappedValue { RuleMark(x: .value("Day", day)).foregroundStyle(.secondary) }
-        }
-        .chartXScale(domain: found.points.map(\.day))
-        .chartYScale(domain: .automatic(includesZero: false))
-        .chartXAxis(.hidden)
-        if let selection {
-            chart.chartXSelection(value: selection)
-        } else {
-            chart.chartYAxis(.hidden).allowsHitTesting(false)
-        }
-    }
-}
-
-private struct ParetoChart: View {
-    let metric: Metric
-    let found: Pareto
-    var small = false
-
-    var body: some View {
-        Chart {
-            ForEach(Array(found.bars.enumerated()), id: \.offset) { index, bar in
-                BarMark(x: .value("When", bar.label), y: .value("Share", bar.share * 100))
-                    .foregroundStyle(metric.color.opacity(index < 2 ? 1 : 0.4))
-                    // The line starts on the first bar's top, so that bar holds its amount inside.
-                    .annotation(position: index == 0 ? .overlay : .top, alignment: index == 0 ? .top : .center) {
-                        if !small {
-                            Text(amount(bar.value)).font(.caption2).padding(.top, index == 0 ? 8 : 0)
-                                .foregroundStyle(index == 0 ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                        }
-                    }
-                    .accessibilityLabel(bar.label)
-                    .accessibilityValue("\(amount(bar.value)), \(Int((bar.running * 100).rounded()))% together")
-                if !small {
-                    LineMark(x: .value("When", bar.label), y: .value("Together", bar.running * 100)).foregroundStyle(.primary)
-                    PointMark(x: .value("When", bar.label), y: .value("Together", bar.running * 100)).foregroundStyle(.primary)
-                }
-            }
-            if !small {
-                RuleMark(y: .value("80%", 80)).lineStyle(.init(dash: [3, 4])).foregroundStyle(.secondary)
-                    .annotation(position: .top, alignment: .leading) { Text("80%").font(.caption2).foregroundStyle(.secondary) }
-            }
-        }
-        .chartYScale(domain: 0...(small ? (found.bars.first?.share ?? 1) * 100 : 112))
-        .chartYAxis(.hidden)
-    }
-
-    private func amount(_ value: Double) -> String {
-        switch metric {
-        case .sleep: return String(format: "%.1f h", value)
-        case .asleep: return "\(Int((value * 60).rounded())) min"
-        case .weight: return String(format: "%.1f kg", value)
-        default: return metric.text(value)
-        }
-    }
-}
-
-struct BlockView: View {
-    let block: Block
-    let metric: Metric
-    let figures: Figures
-    @ScaledMetric(relativeTo: .title) private var numberSize = 32.0
-
-    var body: some View {
-        let values = figures.values(metric)
-        VStack(alignment: .leading, spacing: 6) {
-            Text(block.face == "today" ? metric.title : "\(metric.title) · \(block.face == "trend" ? "14 days" : "Pareto")")
-                .font(.caption).foregroundStyle(.secondary)
-            if let note = missing(metric, values, figures) {
-                Text(note).font(.caption).foregroundStyle(.secondary)
-            } else if block.face == "trend" {
-                let found = trend(metric, values, 14, figures)
-                if found.measured < enoughDays {
-                    Text("\(found.measured) of \(enoughDays) days needed").font(.caption)
-                } else {
-                    number(found.average.map(metric.text) ?? "–")
-                    Text(found.judged == 0 ? "No goal set" : "\(found.onTarget) of \(found.judged) on target").font(.caption).foregroundStyle(.secondary)
-                    LineChart(metric: metric, found: found, goal: figures.target(metric, on: figures.now)?.value)
-                        .frame(height: 44).accessibilityHidden(true)
-                }
-            } else if block.face == "pareto" {
-                let found = pareto(metric, values, 14, figures)
-                if let note = paretoNote(metric, found, 14, figures) {
-                    Text(note).font(.caption)
-                } else {
-                    number("\(topShare(found).percent)%")
-                    Text("of the gap: \(topShare(found).names)").font(.caption).foregroundStyle(.secondary)
-                    ParetoChart(metric: metric, found: found, small: true).frame(height: 64).accessibilityHidden(true)
-                }
-            } else {
-                number(current(metric, values, figures).map(metric.text) ?? "–")
-                Text(goalLine(metric, figures.target(metric, on: figures.now))).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
-    }
-
-    private func number(_ text: String) -> some View {
-        Text(text).font(.system(size: numberSize, weight: .light))
-            .foregroundStyle(metric.color).lineLimit(1).minimumScaleFactor(0.6)
-    }
-}
-
 /// Home's blocks, two small ones to a row and a wide one alone.
-struct NumberBlocks: View {
+struct HomeBlocks: View {
+    let blocks: [Block]
     let figures: Figures
     var selected: UUID?
     let tap: (Block) -> Void
@@ -216,14 +14,15 @@ struct NumberBlocks: View {
             ForEach(rows, id: \.first?.id) { row in
                 HStack(spacing: 10) {
                     ForEach(row) { block in
-                        if let metric = block.number.flatMap(Metric.init(rawValue:)) {
-                            Button { tap(block) } label: { BlockView(block: block, metric: metric, figures: figures) }
-                                .buttonStyle(.plain)
-                                .overlay {
-                                    if selected == block.id { RoundedRectangle(cornerRadius: 24).strokeBorder(Color.primary, lineWidth: 2) }
-                                }
-                                .accessibilityAddTraits(selected == block.id ? .isSelected : [])
+                        Button { tap(block) } label: {
+                            BlockView(block: block, figures: figures).padding()
+                                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
                         }
+                        .buttonStyle(.plain)
+                        .overlay {
+                            if selected == block.id { RoundedRectangle(cornerRadius: 24).strokeBorder(Color.primary, lineWidth: 2) }
+                        }
+                        .accessibilityAddTraits(selected == block.id ? .isSelected : [])
                     }
                     // A small block keeps its half when nothing stands beside it.
                     if row.count == 1 && row[0].size == 1 && !type.isAccessibilitySize { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
@@ -235,7 +34,7 @@ struct NumberBlocks: View {
 
     private var rows: [[Block]] {
         var rows: [[Block]] = []
-        for block in figures.snapshot.home {
+        for block in blocks {
             // At the largest text sizes every block takes a row of its own.
             if block.size == 1, !type.isAccessibilitySize, let last = rows.last, last.count == 1, last[0].size == 1 {
                 rows[rows.count - 1].append(block)
@@ -390,10 +189,12 @@ struct NumberCard: View {
 
 struct FacePicker: View {
     @Binding var face: String
+    /// The fourth face needs a block to make a widget of.
+    var widget = true
 
     var body: some View {
         Picker("What to show", selection: $face) {
-            ForEach(faces, id: \.0) { Text($0.1).tag($0.0) }
+            ForEach(faces + (widget ? [("widget", "Widget")] : []), id: \.0) { Text($0.1).tag($0.0) }
         }.pickerStyle(.segmented)
     }
 }
@@ -401,24 +202,45 @@ struct FacePicker: View {
 /// The small card that moves, resizes, removes and adds Home's blocks.
 struct EditHomeCard: View {
     let home: [Block]
+    let figures: Figures
+    /// Blocks a widget on this device shows.
+    let placed: Set<UUID>
     @Binding var selected: UUID?
     let edit: ((inout [Block]) -> Void) -> Void
-    @State private var before: [Block]?
+    let parts: () -> Void
+    /// Home as it was before a removal or a start over, while that can be taken back.
+    @State private var before: (title: String, home: [Block])?
+    /// The widgets a change would empty, and the change, while the person is asked.
+    @State private var asking: (names: String, change: () -> Void)?
     @State private var metric = Metric.protein
     @State private var face = "trend"
 
     var body: some View {
-        if let index = home.firstIndex(where: { $0.id == selected }), let metric = home[index].number.flatMap(Metric.init(rawValue:)) {
-            Text("\(metric.title), \(faces.first { $0.0 == home[index].face }?.1.lowercased() ?? "")").font(.headline)
-            Picker("What it shows", selection: Binding(get: { home[index].face }, set: { face in change { $0[index].face = face } })) {
-                ForEach(faces, id: \.0) { Text($0.1).tag($0.0) }
-            }.pickerStyle(.segmented)
+        if let index = home.firstIndex(where: { $0.id == selected }) {
+            let block = home[index]
+            Text(block.title).font(.headline)
+            if block.number != nil {
+                Picker("What it shows", selection: Binding(get: { block.face }, set: { face in change { $0[index].face = face } })) {
+                    ForEach(faces, id: \.0) { Text($0.1).tag($0.0) }
+                }.pickerStyle(.segmented)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack { tools(index) }
                 VStack(alignment: .leading) { tools(index) }
             }.buttonStyle(.bordered)
+            WidgetSection(block: block, figures: figures, placed: placed.contains(block.id)) { body in
+                change { home in
+                    if let index = home.firstIndex(where: { $0.id == block.id }) { body(&home[index]) }
+                }
+            }
         } else {
-            Text("Tap a block on Home. Then move it or change it.").foregroundStyle(.secondary)
+            Text("Tap a block on Home. Then move it, change it or make it a widget.").foregroundStyle(.secondary)
+        }
+        if let before {
+            Button(before.title) {
+                edit { $0 = before.home }
+                self.before = nil
+            }.frame(minHeight: 44)
         }
         Divider()
         HStack {
@@ -433,41 +255,157 @@ struct EditHomeCard: View {
             Text("That block is already on Home.").font(.caption).foregroundStyle(.secondary)
         } else {
             Button("Add this block") {
-                let block = Block(id: UUID(), number: metric.rawValue, face: face, size: face == "today" ? 1 : 2,
-                                  parts: [], homePosition: nil, widget: false)
+                let block = Block(shape: BlockShape(number: metric, face: face, size: face == "today" ? 1 : 2))
                 change { $0.append(block) }
                 selected = block.id
             }.buttonStyle(.bordered)
         }
+        if !home.contains(where: \.isGoal) {
+            Button("Add the goal band") {
+                change { $0.insert(Block.goal, at: 0) }
+                selected = Block.goalID
+            }.buttonStyle(.bordered)
+        }
+        Button("Build from parts", action: parts).buttonStyle(.bordered)
         Divider()
         Button("Start over with the first blocks") {
-            let old = home
-            change { $0 = Snapshot.firstHome }
-            before = old
-            selected = nil
-        }.frame(minHeight: 44)
-        if let before {
-            Button("Undo start over") {
-                edit { $0 = before }
-                self.before = nil
-            }.frame(minHeight: 44)
+            let lost = home.filter { block in isWidget(block) && !Snapshot.firstHome.contains { $0.id == block.id } }
+            confirm(lost) {
+                let old = home
+                change { $0 = Snapshot.firstHome }
+                before = ("Undo start over", old)
+                selected = nil
+            }
+        }
+        .frame(minHeight: 44)
+        .confirmationDialog("Remove a widget’s block?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                            titleVisibility: .visible, presenting: asking) { asking in
+            Button("Remove", role: .destructive, action: asking.change)
+        } message: { asking in
+            Text("\(asking.names) is a widget. Its widget will be empty until you pick another block or undo.")
         }
     }
 
+    private func isWidget(_ block: Block) -> Bool { block.widget || placed.contains(block.id) }
+
+    private func confirm(_ lost: [Block], _ change: @escaping () -> Void) {
+        if lost.isEmpty { change() } else { asking = (lost.map(\.title).joined(separator: ", "), change) }
+    }
+
     private func change(_ body: (inout [Block]) -> Void) {
-        // Any other change makes the undo of start over stale.
+        // Any other change makes the undo stale.
         before = nil
         edit(body)
     }
 
     @ViewBuilder private func tools(_ index: Int) -> some View {
         Button(home[index].size == 2 ? "Small" : "Wide") { change { $0[index].size = $0[index].size == 2 ? 1 : 2 } }
+            // Three parts and the goal's four meters need the width.
+            .disabled(home[index].size == 2 && (home[index].parts.count == 3 || home[index].isGoal))
         Button("Earlier") { change { $0.swapAt(index, index - 1) } }.disabled(index == 0)
         Button("Later") { change { $0.swapAt(index, index + 1) } }.disabled(index == home.count - 1)
         Button("Remove", role: .destructive) {
-            change { $0.remove(at: index) }
-            selected = nil
+            let block = home[index]
+            confirm(isWidget(block) ? [block] : []) {
+                let old = home
+                change { $0.removeAll { $0.id == block.id } }
+                before = ("Undo remove", old)
+                selected = nil
+            }
         }
+    }
+}
+
+/// Makes a block a widget, with a face of its own if wanted, and says how to place it: iOS lets no app do that.
+struct WidgetSection: View {
+    let block: Block
+    let figures: Figures
+    let placed: Bool
+    let change: ((inout Block) -> Void) -> Void
+
+    var body: some View {
+        Divider()
+        Toggle("Widget", isOn: Binding(get: { block.widget }, set: { on in change { $0.widget = on } }))
+        if placed { Text("A widget on this device shows it.").font(.caption).foregroundStyle(.secondary) }
+        if block.widget || placed {
+            if block.number != nil {
+                Picker("The widget shows", selection: Binding(
+                    get: { block.widgetFace ?? "" },
+                    set: { face in change { $0.widgetFace = face.isEmpty ? nil : face } })) {
+                    Text("Same as Home").tag("")
+                    ForEach(faces, id: \.0) { Text($0.1).tag($0.0) }
+                }
+            }
+            Toggle("Button that opens Grab", isOn: Binding(get: { block.grab == true }, set: { on in change { $0.grab = on ? true : nil } }))
+            BlockView(block: block.asWidget, figures: figures, compact: true)
+                .padding()
+                .frame(width: block.size == 2 ? 338 : 158, height: 158)
+                .overlay(alignment: .bottomTrailing) {
+                    if block.grab == true {
+                        Text("Grab").font(.caption.weight(.semibold)).foregroundStyle(.black)
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Color(red: 1, green: 0.66, blue: 0.25), in: Capsule()).padding(14)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 26))
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("The widget, \(block.asWidget.title)")
+            Text("To place it: touch and hold the Home Screen, tap Edit, then Add Widget, and choose healthr in the size you want. Then touch and hold the widget, tap Edit Widget and pick “\(block.title)”.")
+                .font(.callout)
+        }
+    }
+}
+
+/// The list of parts: what a sentence could not do, or has no host to do.
+struct PartsCard: View {
+    let note: String?
+    let figures: Figures
+    let add: (BlockShape) -> Void
+    @State private var metric = Metric.protein
+    @State private var chosen: [Part.Kind] = []
+    @State private var wide = false
+    @State private var added: String?
+
+    private var shape: BlockShape {
+        BlockShape(parts: chosen.map { Part($0, $0.needsNumber ? metric : nil) }, size: wide || chosen.count == 3 || chosen == [.goal] ? 2 : 1)
+    }
+
+    var body: some View {
+        if let note { Text(note).font(.headline) }
+        Text("A block holds one to three of these.").foregroundStyle(.secondary)
+        Picker("Number", selection: Binding(get: { metric }, set: { next in
+            metric = next
+            chosen.removeAll { !$0.shows(next) }
+        })) {
+            ForEach(Metric.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        // A note is the host's to write.
+        ForEach(Part.Kind.allCases.filter { $0 != .note }, id: \.self) { kind in
+            Toggle(kind.title, isOn: Binding(get: { chosen.contains(kind) }, set: { on in
+                added = nil
+                if !on { chosen.removeAll { $0 == kind } }
+                // The goal band stands alone.
+                else if kind == .goal { chosen = [.goal] }
+                else { chosen = Array((chosen.filter { $0 != .goal } + [kind]).suffix(3)) }
+            })).disabled(!kind.shows(metric))
+        }
+        if !chosen.isEmpty {
+            Toggle("Wide", isOn: $wide).disabled(shape.size == 2 && !wide)
+            BlockView(block: Block(shape: shape), figures: figures)
+                .padding()
+                .fixedSize(horizontal: false, vertical: true)
+                .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 24))
+            if shape.isValid {
+                Button("Add this block") {
+                    add(shape)
+                    added = shape.title
+                    chosen = []
+                }.buttonStyle(.borderedProminent).foregroundStyle(Color(uiColor: .systemBackground))
+            }
+        }
+        if let added { Text("\(added) is on your Home.") }
     }
 }
 

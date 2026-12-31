@@ -23,7 +23,7 @@ struct HostCard: Codable, Equatable {
     var entry: UUID?
     var before: Plate?
     var after: Plate?
-    var block: OfferedBlock?
+    var block: BlockShape?
 }
 
 struct HostTurn: Codable, Equatable, Identifiable {
@@ -58,6 +58,8 @@ enum HostForm {
         var followups: [String] = []
         var card: HostCard?
         var goal: Macros?
+        /// The person asked for a block that no part can show.
+        var noPart = false
     }
 
     /// The words to show, and the form after them when there is one.
@@ -76,8 +78,12 @@ enum HostForm {
     static func read(_ form: String, meals: [Entry], now: Date, calendar: Calendar = .current,
                      item: (Food) -> MealItem) -> Offer? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(form.utf8)) as? [String: Any],
-              let top = fields(object, ["followups", "card", "goal"]) else { return nil }
+              let top = fields(object, ["followups", "card", "goal", "nopart"]) else { return nil }
         var offer = Offer()
+        if let value = top["nopart"] {
+            guard value as? Bool == true, top["card"] == nil else { return nil }
+            offer.noPart = true
+        }
         if let followups = top["followups"] {
             guard let list = followups as? [String], list.count <= 3 else { return nil }
             for words in list {
@@ -111,7 +117,7 @@ enum HostForm {
         }
         let allowed: [HostCard.Kind: Set<String>] = [
             .correct: ["meal", "foods"], .meal: ["foods", "time"], .suggest: ["title", "foods"],
-            .block: ["number", "face", "size"],
+            .block: ["number", "face", "size", "parts"],
         ]
         guard let found = fields(value, allowed[kind]!.union(["kind", "why"])) else { return nil }
         var why = ""
@@ -157,12 +163,17 @@ enum HostForm {
             guard let title = found["title"].flatMap({ text($0, 80) }) else { return nil }
             return HostCard(kind: kind, title: title, why: why, foods: foods)
         case .block:
-            guard let number = (found["number"] as? String).flatMap(Metric.init(rawValue:)),
-                  let face = found["face"] as? String, ["today", "trend", "pareto"].contains(face),
-                  let size = whole(found["size"]), (1...2).contains(size) else { return nil }
-            let shown = face == "today" ? "today" : face == "trend" ? "trend" : "Pareto"
-            return HostCard(kind: kind, title: "Add a \(number.title) \(shown) block to Home?", why: why,
-                            block: OfferedBlock(number: number.rawValue, face: face, size: size))
+            guard let size = whole(found["size"]) else { return nil }
+            var shape = BlockShape(parts: [], size: size)
+            if let value = found["parts"] {
+                guard found["number"] == nil, found["face"] == nil, let parts = value as? [String] else { return nil }
+                shape.parts = parts
+            } else {
+                guard let number = found["number"] as? String, let face = found["face"] as? String else { return nil }
+                (shape.number, shape.face) = (number, face)
+            }
+            guard shape.isValid else { return nil }
+            return HostCard(kind: kind, title: "Add this block to Home? \(shape.title)", why: why, block: shape)
         }
     }
 
@@ -185,6 +196,24 @@ enum HostForm {
     }
 }
 
+/// What a host is told about blocks, so that a sentence becomes a description the app can draw.
+enum BlockPrompt {
+    static let text = [
+        #"A block card puts a block or widget on their Home, when they ask for one. For one number today, as a trend "#
+            + #"over two weeks or as a Pareto of its missed days: {"kind":"block","number":"protein","face":"today","size":1,"why":"..."}. "#
+            + "face is today, trend or pareto.",
+        #"When they name a part or want several things: {"kind":"block","parts":["gauge:protein","left:protein"],"size":1,"why":"..."} "#
+            + "with one to three parts and no number or face. A part is number:N (today's value), gauge:N (a ring filling "
+            + "toward the goal), left:N (what is left to the goal), line:N (a line chart of the last two weeks), "
+            + "pareto:N, photos (their last meal photos), goal (their whole food goal, always alone) or note:your own "
+            + "words of at most \(Part.noteLimit) characters. gauge and left do not work with asleep or weight.",
+        "N and number are " + Metric.allCases.map(\.rawValue).joined(separator: ", ")
+            + " (asleep is bedtime, meals is meals logged). Use exactly the parts they ask for. size 1 is small, 2 is wide; "
+            + "three parts need 2.",
+        #"When they ask for a block and no number or part can show what they want, send "nopart":true and no card."#,
+    ].joined(separator: "\n")
+}
+
 /// How a sentence in the field is meant, read on the device by fixed rules.
 enum Spoken {
     static func isQuestion(_ words: String) -> Bool {
@@ -193,6 +222,13 @@ enum Spoken {
             || words.range(of: #"^(what|how|why|when|which|who|should|can|could|did|do|does|is|am|are|show|suggest|help)\b"#,
                            options: .regularExpression) != nil
             || words.range(of: #"\b(block|widget|chart|pareto|trend)\b"#, options: .regularExpression) != nil
+    }
+
+    /// Asks for something on Home, so a host describes it or the list of parts opens.
+    static func asksForBlock(_ words: String) -> Bool {
+        !isMeal(words) && words.lowercased().range(
+            of: #"\b(block|widget|tile|chart|graph|gauge|ring|pareto|trend)s?\b|\b(on|to) (my )?home\b|\bas an? line\b"#,
+            options: .regularExpression) != nil
     }
 
     /// Says that something was eaten, so it is a meal even while a card waits for an answer.
@@ -301,12 +337,15 @@ final class HostChat {
     static let maker = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
     static let needsHost = "That needs a host. Without one I log, count and draw."
     static let refused = "Your host sent something the app could not use, so nothing was changed."
+    static let noPart = "No part shows that."
 
     private(set) var choice = HostChoice()
     private(set) var talk = Talk()
     /// The answer while it is being written, or nil.
     private(set) var writing: String?
     private(set) var problem: String?
+    /// Counts the times a sentence asked for a block no part can show, so that the list of parts opens.
+    private(set) var noParts = 0
     /// Hidden foods the host named for a draft, by the draft.
     private(set) var hidden: [UUID: [MealItem]] = [:]
     @ObservationIgnored private var asking: Task<HostForm.Offer?, Never>?
@@ -453,7 +492,8 @@ final class HostChat {
             talk.card = card
             talk.done = nil
         }
-        let words = !text.isEmpty ? text : offer?.card?.title ?? offer?.goal.map { "I propose \(Macro.kcal.text($0.kcal)) a day." } ?? ""
+        if offer?.noPart == true { noParts += 1 }
+        let words = offer?.noPart == true ? Self.noPart : !text.isEmpty ? text : offer?.card?.title ?? offer?.goal.map { "I propose \(Macro.kcal.text($0.kcal)) a day." } ?? ""
         if !words.isEmpty { say(words, followups: offer?.followups ?? []) }
         keep()
         return offer
@@ -537,8 +577,7 @@ final class HostChat {
             talk.done = HostUndo(said: "Changed.", entry: id, plate: after)
         case .block:
             guard let offered = card.block else { break }
-            let block = Block(id: UUID(), number: offered.number, face: offered.face, size: offered.size, parts: [],
-                              homePosition: nil, widget: false, by: name)
+            let block = Block(shape: offered, by: name)
             guard meals.save({ $0.update { $0.editHome { $0.insert(block, at: 0) } } }) else { return nil }
             talk.done = HostUndo(said: "It is on your Home now.", block: block.id)
         case .meal, .suggest:
@@ -590,7 +629,9 @@ final class HostChat {
 
     private func isOnHome(_ card: HostCard) -> Bool {
         guard let block = card.block else { return false }
-        return meals.store?.snapshot.home.contains { $0.number == block.number && $0.face == block.face } == true
+        return meals.store?.snapshot.home.contains {
+            $0.number == block.number && $0.face == block.face && $0.parts == block.parts
+        } == true
     }
 
     // MARK: What the host is told
@@ -617,8 +658,7 @@ final class HostChat {
             #"{"kind":"correct","meal":1,"foods":[{"name":"...","grams":0}],"why":"..."} replaces the food list of the numbered meal."#,
             #"{"kind":"meal","foods":[...],"time":"13:00","why":"..."} for a meal of today they ate and did not log."#,
             #"{"kind":"suggest","title":"...","foods":[...],"why":"..."} for one thing to eat or to do."#,
-            #"{"kind":"block","number":"protein","face":"today","size":1,"why":"..."} puts a number on their Home. number is "#
-                + Metric.allCases.map(\.rawValue).joined(separator: ", ") + "; face is today, trend or pareto; size 1 or 2.",
+            BlockPrompt.text,
             #"When the person asks for a different goal, add "goal":{"kcal":0,"protein":0,"carbs":0,"fat":0}, a full day "#
                 + "in kcal and grams whose energy adds up.",
             "Now: \(format.string(from: now)).",

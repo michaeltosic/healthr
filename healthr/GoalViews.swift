@@ -1,63 +1,5 @@
 import SwiftUI
 
-private extension Macro {
-    var color: Color {
-        switch self {
-        case .kcal: return .primary
-        case .protein: return .pink
-        case .carbs: return .blue
-        case .fat: return .mint
-        }
-    }
-}
-
-private struct Meter: View {
-    let part: Macro
-    let eaten: Int
-    let goal: Int
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(part.title).font(.caption).foregroundStyle(.secondary)
-            ProgressView(value: Double(min(max(eaten, 0), goal)), total: Double(goal)).tint(part.color)
-            Text("\(eaten.grouped) of \(part.text(goal))").font(.caption)
-            Text(part.left(goal - eaten)).font(.subheadline)
-        }
-        .monospacedDigit()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// Eaten and left of the day, for energy and each macro.
-struct GoalBand: View {
-    let goal: Macros?
-    let eaten: Macros
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Your goal").font(.subheadline)
-            if let goal {
-                Meter(part: .kcal, eaten: eaten.kcal, goal: goal.kcal)
-                // Side by side only while each column fits its words on one line.
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top) { meters(goal) }
-                    VStack { meters(goal) }
-                }
-            } else {
-                Text("Set one in words or with the steppers.").foregroundStyle(.secondary)
-                Text("Eaten today: \(Macro.kcal.text(eaten.kcal)), \(eaten.split)").font(.caption)
-            }
-        }
-    }
-
-    private func meters(_ goal: Macros) -> some View {
-        ForEach([Macro.protein, .carbs, .fat], id: \.self) { part in
-            Meter(part: part, eaten: eaten[part], goal: goal[part])
-        }
-    }
-}
-
 /// One logged meal, with the same numbers wherever it is listed.
 struct MealRow: View {
     let meal: Entry
@@ -176,11 +118,10 @@ struct GoalCard: View {
             Divider()
             Text(insight.by.map { "Newest insight · \($0)" } ?? "Newest insight").font(.caption).foregroundStyle(.secondary)
             Text(sentence)
-            if let offered = insight.block, let metric = Metric(rawValue: offered.number) {
+            if let offered = insight.block, let metric = offered.number.flatMap(Metric.init(rawValue:)) {
                 Button { showNumber(metric, offered.face, insight.by) } label: {
-                    BlockView(block: Block(id: insight.id, number: offered.number, face: offered.face, size: offered.size,
-                                           parts: [], homePosition: nil, widget: false),
-                              metric: metric, figures: figures)
+                    BlockView(block: Block(id: insight.id, shape: offered), figures: figures)
+                        .padding()
                         // The block has the card's own color, so an outline says where it starts.
                         .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.primary.opacity(0.12)))
                 }.buttonStyle(.plain)

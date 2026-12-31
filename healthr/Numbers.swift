@@ -177,7 +177,7 @@ struct Pareto: Equatable {
 
 extension Snapshot {
     /// Home before the person changes it, as the approved preview starts.
-    static let firstHome: [Block] = [
+    static let firstHome: [Block] = [Block.goal] + [
         (Metric.protein, "today", 1), (.kcal, "today", 1), (.sleep, "trend", 2), (.protein, "pareto", 2),
         (.steps, "today", 1), (.asleep, "today", 1), (.weight, "trend", 2),
     ].enumerated().map { index, block in
@@ -185,12 +185,22 @@ extension Snapshot {
               face: block.1, size: block.2, parts: [], homePosition: nil, widget: false)
     }
 
-    var home: [Block] { homeSet == true ? blocks : Snapshot.firstHome }
+    var home: [Block] {
+        guard homeSet == true else { return Snapshot.firstHome }
+        // A Home saved before the goal band was a block has it first, where it always stood.
+        let all = blocks.contains { $0.id == Block.goalID } ? blocks : [Block.goal] + blocks
+        return all.filter { $0.face != Block.removed }
+    }
 
     mutating func editHome(_ edit: (inout [Block]) -> Void) {
         var next = home
         edit(&next)
         guard next != home else { return }
+        if !next.contains(where: { $0.id == Block.goalID }) {
+            var gone = Block.goal
+            gone.face = Block.removed
+            next.append(gone)
+        }
         blocks = next
         homeSet = true
     }
@@ -213,21 +223,6 @@ extension Snapshot {
         case .kcal, .asleep: return Target(value: value, atLeast: false)
         case .protein, .sleep, .steps, .meals: return Target(value: value, atLeast: true)
         case .weight: return Target(value: value, atLeast: goal.values["gain"] == 1)
-        }
-    }
-}
-
-extension LocalStore {
-    /// A goal set on a number card counts from today, like the goal in words. `gain` is for weight.
-    mutating func setTarget(_ metric: Metric, _ value: Double, gain: Bool = false, area: UUID, maker: UUID,
-                            now: Date = Date(), calendar: Calendar = .current) {
-        let from = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: now) ?? now
-        var values = [metric.rawValue: value]
-        if gain { values["gain"] = 1 }
-        update(at: now) {
-            // One goal a day for a number: a stepper pressed ten times leaves one record.
-            $0.goals.removeAll { $0.values[metric.rawValue] != nil && $0.values["kcal"] == nil && calendar.isDate($0.from, inSameDayAs: from) }
-            $0.goals.append(Goal(id: UUID(), areaID: area, values: values, makerID: maker, from: from))
         }
     }
 }
