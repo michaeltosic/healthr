@@ -1,8 +1,9 @@
 import XCTest
 @testable import healthr
 
-/// Intent for this file: the task "Say on a meal when foods are not counted". A total that leaves foods out
-/// says so wherever it is read, and advice asks for those foods instead of judging the meal.
+/// Intent for this file: the task "Say on a meal when foods are not counted", and for trends, Paretos and the
+/// demo's host its follow-up "Show uncounted foods in the trend block and Pareto view". A total that leaves
+/// foods out says so wherever it is read, and advice asks for those foods instead of judging the meal.
 @MainActor
 final class UncountedTests: XCTestCase {
     private static let table = Result { try FoodTable.bundled() }
@@ -114,5 +115,70 @@ final class UncountedTests: XCTestCase {
         XCTAssertTrue(system.contains("| 2 foods not counted: diced chicken breast, green bell pepper"), system)
         XCTAssertTrue(system.contains("less what was eaten of 2 foods not counted today."), system)
         XCTAssertTrue(system.contains("ask what those foods are first."), system)
+    }
+
+    /// Two foods left out today and 3, 10 and 20 days ago, with a food goal set 5 days ago.
+    private func month() throws -> Figures {
+        let calendar = Calendar.current
+        let noon = try XCTUnwrap(calendar.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
+        func ago(_ days: Int) throws -> Date { try XCTUnwrap(calendar.date(byAdding: .day, value: -days, to: noon)) }
+        var store = LocalStore()
+        for days in [0, 3, 10, 20] {
+            store.log(try draft(), areaID: Meals.food, makerID: Meals.person, time: try ago(days))
+        }
+        store.setGoal(goal, area: Meals.food, maker: Meals.person, now: try ago(5))
+        return Figures(health: HealthDays(), reads: [], snapshot: store.snapshot, now: noon, real: true)
+    }
+
+    func testATrendSaysWhatTheDaysItAveragesLeaveOut() throws {
+        let figures = try month()
+        func missing(_ metric: Metric, _ days: Int) -> Int {
+            figures.uncounted(on: figures.days(behind: metric, face: "trend", last: days))
+        }
+        XCTAssertEqual(missing(.protein, 14), 4)
+        XCTAssertEqual(missing(.kcal, 28), 6)
+        XCTAssertEqual(missing(.steps, 28), 0)
+    }
+
+    // A day before the goal has no gap, so it has no part in a share.
+    func testAParetoSaysWhatTheDaysItJudgesLeaveOut() throws {
+        let figures = try month()
+        XCTAssertEqual(figures.uncounted(on: figures.days(behind: .protein, face: "pareto", last: 28)), 2)
+    }
+
+    func testTheDemoHostAsksForTodaysFoodsBeforeItCallsProteinShort() async throws {
+        for (plate, title, answer) in [
+            (try draft(), "What was left out today?",
+             "I cannot judge today yet: 2 foods not counted. What was left out?"),
+            (try whole, "Skyr with raspberries next?", "Skyr with raspberries?"),
+        ] {
+            let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            addTeardownBlock {
+                if FileManager.default.fileExists(atPath: support.path) { try FileManager.default.removeItem(at: support) }
+            }
+            let host = MadeUpHost()
+            let meals = Meals(support: support, saved: { (URL(string: "made-up://host")!, "made-up") },
+                              savedStore: { nil },
+                              reach: { reader in
+                                  var reader = reader
+                                  reader.send = { try await host.send($0) }
+                                  reader.lines = { try await host.lines($0) }
+                                  return reader
+                              })
+            XCTAssertTrue(meals.save {
+                $0.log(plate, areaID: Meals.food, makerID: Meals.person, time: Date())
+                $0.setGoal(Macros(kcal: 1900, protein: 110, carbs: 240, fat: 55), area: Meals.food, maker: Meals.person)
+            })
+            await meals.host.checkIn()
+            XCTAssertEqual(meals.host.talk.card?.title, title)
+            _ = await meals.host.ask("How am I doing?")?.value
+            if plate.uncounted.isEmpty {
+                XCTAssertEqual(meals.host.talk.card?.title, answer)
+            } else {
+                XCTAssertEqual(meals.host.talk.turns.last?.text, answer)
+                XCTAssertEqual(meals.host.talk.card?.title, title)
+                XCTAssertEqual(meals.host.talk.card?.foods, [])
+            }
+        }
     }
 }

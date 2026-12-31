@@ -116,7 +116,7 @@ struct NumberCard: View {
 
     /// The note beside a food number of these days, which opens the first meal it speaks of.
     @ViewBuilder private func uncountedButton(_ dates: [Date]) -> some View {
-        let missing = dates.reduce(0) { $0 + figures.uncounted(on: $1) }
+        let missing = figures.uncounted(on: dates)
         if metric == .protein || metric == .kcal, missing > 0,
            let meal = dates.flatMap({ figures.snapshot.meals(on: $0, calendar: figures.calendar) }).first(where: { $0.uncounted > 0 }) {
             Button { open(meal.id) } label: { UncountedNote(count: missing).frame(minHeight: 44) }.buttonStyle(.plain)
@@ -142,7 +142,7 @@ struct NumberCard: View {
             big(point.map { $0.value.map(metric.text) ?? "–" } ?? found.average.map(metric.text) ?? "–")
             Text(point.map { dayText($0.day) } ?? "on average").foregroundStyle(.secondary)
             // The day read, or each day the average is taken from.
-            uncountedButton(fullDays(days, before: figures.now, calendar: figures.calendar)
+            uncountedButton(figures.days(behind: metric, face: "trend", last: days)
                 .filter { point == nil || dayKey($0, calendar: figures.calendar) == point?.day })
             if found.judged > 0 {
                 Text("On target on \(found.onTarget) of \(found.judged) \(metric.nights ? "nights" : "days").")
@@ -156,12 +156,15 @@ struct NumberCard: View {
 
     @ViewBuilder private func paretoFace(_ values: DayValues) -> some View {
         let found = pareto(metric, values, days, figures)
+        let judged = figures.days(behind: metric, face: "pareto", last: days)
         if let note = paretoNote(metric, found, days, figures) {
             Text(note)
+            uncountedButton(judged)
         } else {
             let top = topShare(found)
             big("\(top.percent)%")
             Text(metric == .weight ? "of the change away from your goal came in \(top.names)." : "of the gap falls on \(top.names).")
+            uncountedButton(judged)
             ParetoChart(metric: metric, found: found).frame(height: 220)
             Text("Bars: each one’s gap. Line: the share together.").font(.caption).foregroundStyle(.secondary)
             if metric != .weight {

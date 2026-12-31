@@ -202,6 +202,7 @@ struct BlockView: View {
                 } else {
                     number(found.average.map(metric.text) ?? "–", metric)
                     caption(found.judged == 0 ? "No goal set" : "\(found.onTarget) of \(found.judged) on target")
+                    UncountedNote(count: figures.uncounted(on: figures.days(behind: metric, face: face, last: 14)))
                     LineChart(metric: metric, found: found, goal: figures.target(metric, on: figures.now)?.value)
                         .frame(maxHeight: 44).accessibilityHidden(true)
                 }
@@ -214,6 +215,7 @@ struct BlockView: View {
                     caption("of the gap: \(topShare(found).names)")
                     ParetoChart(metric: metric, found: found, small: true).frame(maxHeight: 64).accessibilityHidden(true)
                 }
+                UncountedNote(count: figures.uncounted(on: figures.days(behind: metric, face: face, last: 14)))
             } else {
                 number(current(metric, values, figures).map(metric.text) ?? "–", metric)
                 caption(goalLine(metric, figures.target(metric, on: figures.now)))
@@ -346,7 +348,7 @@ struct UncountedNote: View {
         if count > 0 {
             Label { Text(uncountedNote(count)) } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            }.font(.caption)
+            }.font(.caption).minimumScaleFactor(0.75)
         }
     }
 }

@@ -9,7 +9,7 @@ To build it and put it on your own iPhone or iPad, follow [Install healthr from 
 - **Grab** opens the camera card. A second tap takes the photo, and holding Grab speaks. The card reads barcodes and lists your usual meals, each logged with one tap and an undo. The demo takes a sample photo instead of using the camera.
 - The **Open Grab** shortcut can be put on the iPhone's Action button.
 - A meal waits on Home until you log it, and is not counted before that. On its card you change grams with minus and plus, tap a food for its numbers and similar foods, and turn the dial to say how much you ate. A sentence in the field adds or corrects foods.
-- A food with no match is not counted, and the meal can still be logged. Its total and its day’s say so, such as “2 foods not counted”; tapping the note on a meal card, in the diary or under Home’s sentence opens the meal at that food. What goes to Apple Health is the counted numbers.
+- A food with no match is not counted, and the meal can still be logged. Its total, its day’s, and the trends and Paretos over that day say so, such as “2 foods not counted”; tapping the note on a meal card, in the diary or under Home’s sentence opens the meal at that food. What goes to Apple Health is the counted numbers.
 - **Diary** lists logged meals by day. A logged meal opens in the same card, where changes can be undone.
 - A step in the diary can be undone for 30 days. After that the app also deletes the photo of an undone or removed meal, unless another meal uses it.
 
