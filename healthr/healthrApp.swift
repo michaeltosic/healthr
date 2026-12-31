@@ -48,6 +48,8 @@ struct HomeFrame: View {
     @State private var health = Health.shared
     @State private var shown = Metric.protein
     @State private var numberFace = "today"
+    /// The agent that offered the block the number card was opened from.
+    @State private var shownBy: String?
     @State private var selectedBlock: UUID?
     @ScaledMetric(relativeTo: .largeTitle) private var headlineSize = 32.0
     @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 54.0
@@ -215,7 +217,7 @@ struct HomeFrame: View {
                 NumberBlocks(figures: figures, selected: current == .blocks ? selectedBlock : nil) { block in
                     if current == .blocks { selectedBlock = block.id; return }
                     guard let metric = block.number.flatMap(Metric.init(rawValue:)) else { return }
-                    showNumber(metric, block.face)
+                    showNumber(metric, block.face, by: block.by)
                 }.id("blocks")
                 if meals.lastLog != nil {
                     Button("Undo last log", action: meals.undoLog).frame(minHeight: 44)
@@ -343,7 +345,8 @@ struct HomeFrame: View {
                 real: !meals.demo, countsFrom: meals.demo ? nil : health.countsFrom)
     }
 
-    private func showNumber(_ metric: Metric, _ face: String) {
+    private func showNumber(_ metric: Metric, _ face: String, by maker: String? = nil) {
+        shownBy = maker
         shown = metric
         numberFace = face
         open(.number)
@@ -438,6 +441,7 @@ struct HomeFrame: View {
             Text("This is an offline demo. Pip is a made-up host.").font(.system(size: 22, weight: .light))
             Button("Open a number") { showNumber(.protein, "today") }
         case .number:
+            if let shownBy { Text("Added by \(shownBy)").font(.caption).foregroundStyle(.secondary) }
             NumberCard(metric: shown, face: numberFace, figures: figures,
                        turnOn: { kind in Task { await health.turnOn(kind) } },
                        setGoal: { value, gain in

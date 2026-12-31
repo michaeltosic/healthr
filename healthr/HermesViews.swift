@@ -518,14 +518,9 @@ final class Meals {
         return try await client.addAgent(name: name, wake: wake, to: link)
     }
 
-    func setRights(_ rights: [String], agent: Int) async throws {
+    func set(_ right: String, on: Bool, agent: Int) async throws {
         guard let link else { throw StoreError.unreachable }
-        try await client.setRights(rights, agent: agent, at: link)
-    }
-
-    func switchOff(agent: Int) async throws {
-        guard let link else { throw StoreError.unreachable }
-        try await client.switchOff(agent: agent, at: link)
+        try await client.set(right, on: on, agent: agent, at: link)
     }
 
     func undo(change: Int) async throws {
@@ -577,21 +572,28 @@ final class Meals {
     private func copy(to link: StoreLink) async throws -> Bool {
         var answered = false
         let state = store?.synced
-        let mark = state?.read == true && state?.store == link.store ? state?.mark : nil
-        let pulled = try await client.records(link, since: mark ?? -1)
+        var mark = state?.read == true && state?.store == link.store ? state?.mark : nil
+        var pulled = try await client.records(link, since: mark ?? -1)
+        // A store put back from a backup counts again from its older mark, so all of it is read and merged,
+        // as on connecting.
+        var putBack = false
+        if let seen = mark, pulled.mark < seen {
+            pulled = try await client.records(link)
+            (mark, putBack) = (nil, true)
+        }
         answered = true
         guard self.link == link, var merged = store else { return answered }
         if mark == nil || !pulled.records.isEmpty || pulled.mark != mark {
             let taken: [StoreRecord]
-            if let mark {
-                // A store put back from a backup counts again from its older mark.
-                if pulled.mark < mark {
-                    let versions = merged.synced?.versions?.mapValues { min($0, pulled.mark) }
-                    merged.synced?.versions = versions
-                }
+            if mark != nil {
                 taken = try merged.take(pulled.records)
             } else {
                 taken = try merged.restore(pulled.records, from: link.store)
+                if putBack {
+                    // Versions above the store's mark would hide its later changes.
+                    let versions = merged.synced?.versions?.mapValues { min($0, pulled.mark) }
+                    merged.synced?.versions = versions
+                }
             }
             try merged.count(taken, item: item, by: Self.person)
             merged.synced?.mark = pulled.mark

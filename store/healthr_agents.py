@@ -48,14 +48,14 @@ FIRST_HOME = {
 RIGHT_NAMES = {"read": "Read", "comment": "Comment", "correct": "Correct", "add_blocks": "Add blocks",
                "health": "Apple Health numbers"}
 OPEN_CARDS = 10
-UNKNOWN_KEY = ("This key is switched off or unknown. Ask the person for a new one: in healthr, open the profile, "
-               "then Agents, then Add an agent. Send it as the header Authorization: Bearer <key>.")
+UNKNOWN_KEY = ("This key is switched off or unknown. In healthr, open the profile, then Agents: ask the person to "
+               "switch Connected on, or to add an agent. Send the key as the header Authorization: Bearer <key>.")
 INSTRUCTIONS = (
     "healthr is one person's food diary. You act with your own key, everything you write carries your name, and "
     "the person can undo it. Read the resource healthr://guide (or GET /v1/agent/guide) once: it lists every "
     "tool with a worked example. Start with read_days. To follow what happens, call read_events with the mark "
     "from your last call. Name foods and grams only: the person's iPhone counts the numbers from its food "
-    "table, so never send calories. Where the person corrected something, ask with put_card. A refusal says "
+    "table, so never send calories. Where the person corrected a meal, ask with put_card and the change. A refusal says "
     "what to send instead."
 )
 
@@ -101,13 +101,16 @@ class AddEntry(Args):
     share: Share = 1
 
 
-class CorrectEntry(Args):
-    id: Id
-    version: int = Field(ge=0)
+class Change(Args):
     items: Items | None = None
     time: dt.datetime | None = None
     words: Words | None = None
     share: Share | None = None
+
+
+class CorrectEntry(Change):
+    id: Id
+    version: int = Field(ge=0)
     card: Id | None = None
 
 
@@ -121,6 +124,7 @@ class PutCard(Args):
     result: Words | None = None
     choices: list[Annotated[str, Field(min_length=1, max_length=30)]] | None = Field(default=None, min_length=1, max_length=3)
     entry: Id | None = None
+    change: Change | None = None
 
 
 class ReadCard(Args):
@@ -206,6 +210,41 @@ def entry_view(record, zone):
             "items": [{"name": i["name"], "grams": i["grams"], "counted": bool(i.get("food"))} for i in plate["items"]],
             "values": data.get("values", {}), "by": record.get("by"),
             "corrected_by_person": record.get("corrected", False)}
+
+
+def asked(change):
+    """A change as it is compared: what the card showed against what is sent."""
+    return change.model_dump(mode="json", include=set(Change.model_fields), exclude_none=True)
+
+
+def meal_name(entry):
+    return ", ".join(i["name"] for i in plate_of(entry)["items"]) or entry.get("words") or "no food"
+
+
+def differences(before, after, zone):
+    """Each part of a meal that differs, in words for the person."""
+    lines, left = [], list(plate_of(after)["items"])
+    for item in plate_of(before)["items"]:
+        match = next((i for i in left if i["name"] == item["name"]), None)
+        if match is None:
+            lines.append(f"took out {item['name']}")
+            continue
+        left.remove(match)
+        if match["grams"] != item["grams"]:
+            lines.append(f"{item['name']} {item['grams']} g to {match['grams']} g")
+    lines += [f"added {i['name']} {i['grams']} g" for i in left]
+    old, new = plate_of(before)["share"], plate_of(after)["share"]
+    if old != new:
+        lines.append(f"eaten {old:g}× to {new:g}×")
+    if before["time"] != after["time"]:
+        lines.append(f"time {shown(before['time'], zone)} to {shown(after['time'], zone)}")
+    if before.get("words", "") != after.get("words", ""):
+        lines.append(f"words “{before.get('words', '')}” to “{after.get('words', '')}”")
+    return lines
+
+
+def shown(seconds, zone):
+    return dt.datetime.fromtimestamp(seconds + EPOCH_2001, zone).strftime("%-d %b %H:%M")
 
 
 def view(key, record, zone):
@@ -335,24 +374,25 @@ class Door:
             mark = events[-1]["mark"]
         return {"mark": mark, "more": more, "events": events}
 
-    def _blocks(self):
+    def _blocks(self, db):
         """Home's blocks by id as (data, version, corrected), with the first ones while Home was never changed."""
-        with self.store._open() as db:
-            blocks = {} if self.store.record("memory", "home", db) else {
-                i: (copy.deepcopy(data), 0, False) for i, data in FIRST_HOME.items()}
-            for rid, data, version, corrected, deleted in db.execute(
-                    "SELECT id, data, version, corrected, deleted FROM records WHERE kind='blocks' ORDER BY n"):
-                if deleted is None:
-                    blocks[rid] = (json.loads(data), version, bool(corrected))
-                else:
-                    blocks.pop(rid, None)
-            for (rid,) in db.execute("SELECT id FROM gone WHERE kind='blocks'"):
+        blocks = {} if self.store.record("memory", "home", db) else {
+            i: (copy.deepcopy(data), 0, False) for i, data in FIRST_HOME.items()}
+        for rid, data, version, corrected, deleted in db.execute(
+                "SELECT id, data, version, corrected, deleted FROM records WHERE kind='blocks' ORDER BY n"):
+            if deleted is None:
+                blocks[rid] = (json.loads(data), version, bool(corrected))
+            else:
                 blocks.pop(rid, None)
+        for (rid,) in db.execute("SELECT id FROM gone WHERE kind='blocks'"):
+            blocks.pop(rid, None)
         return blocks
 
     def _read_blocks(self, key, args):
+        with self.store._open() as db:
+            blocks = self._blocks(db)
         return {"blocks": [{"id": i, "version": v, "number": d.get("number"), "face": d["face"], "size": d["size"],
-                            "corrected_by_person": c} for i, (d, v, c) in self._blocks().items()]}
+                            "corrected_by_person": c} for i, (d, v, c) in blocks.items()]}
 
     def _read_card(self, key, args):
         found = self.store.record("cards", args.id)
@@ -395,9 +435,29 @@ class Door:
         return {"not_counted_yet": new, "note": "The person's iPhone counts these from its food table when it "
                                                 "next opens. Do not send calories."} if new else {}
 
+    def _changed(self, db, key, entry, change, zone):
+        """The meal as `change` would leave it, and what to say about foods still to be counted."""
+        entry, added = copy.deepcopy(entry), {}
+        now = time.time() - EPOCH_2001
+        if change.time is not None:
+            entry["time"] = to_app_time(change.time, zone)
+        if change.words is not None:
+            entry["words"] = change.words
+        if change.items is not None or change.share is not None:
+            if not entry.get("meal"):
+                raise Refused("This entry has no list of foods. Send only time or words.")
+            before = plate_of(entry)
+            plate = {"items": before["items"] if change.items is None
+                     else plate_items(change.items, before, self._other_plates(db)),
+                     "share": before["share"] if change.share is None else change.share}
+            entry["meal"].append({"plate": plate, "time": now, "makerID": agent_id(key), "by": key.name})
+            entry["values"] = values(plate)
+            added = self._uncounted(plate)
+        return entry, added
+
     def _correct_entry(self, key, args):
         zone = self.store.time_zone()
-        if args.items is None and args.time is None and args.words is None and args.share is None:
+        if not asked(args):
             raise Refused("Send what should change: items, share, time or words. items replaces the whole list.")
         with self.store._tx() as db:
             entry, version, corrected = self._entry(db, args.id)
@@ -408,38 +468,24 @@ class Door:
                     now = f" It is now: {json.dumps(entry_view(held, zone))}"
                 raise Refused(f"This entry is at version {version}, not {args.version}: it changed after you read "
                               f"it.{now} Send correct_entry again with version {version} if your change still holds.")
-            if corrected and not self._allowed(db, key, args.card, args.id, version):
+            if corrected and not self._allowed(db, key, args.card, args.id, {"version": version, **asked(args)}):
                 raise Refused(
-                    "The person corrected this entry, so it stays. To change it, ask them: put_card " + json.dumps(
-                        {"entry": args.id, "question": "Change the rice to 200 g?", "choices": ["Yes", "No"]})
-                    + ". When read_card answers Yes, send correct_entry again with that card's id as card. "
-                      "Or say what you noticed with comment.")
-            now = time.time() - EPOCH_2001
-            if args.time is not None:
-                entry["time"] = to_app_time(args.time, zone)
-            if args.words is not None:
-                entry["words"] = args.words
-            added = {}
-            if args.items is not None or args.share is not None:
-                if not entry.get("meal"):
-                    raise Refused("This entry has no list of foods. Send only time or words.")
-                before = plate_of(entry)
-                plate = {"items": before["items"] if args.items is None
-                         else plate_items(args.items, before, self._other_plates(db)),
-                         "share": before["share"] if args.share is None else args.share}
-                entry["meal"].append({"plate": plate, "time": now, "makerID": agent_id(key), "by": key.name})
-                entry["values"] = values(plate)
-                added = self._uncounted(plate)
+                    "The person corrected this entry, so it stays. To change it, ask them with the exact change: "
+                    "put_card " + json.dumps({"entry": args.id, "question": "May I make this change?",
+                                              "change": asked(args)})
+                    + ". When read_card answers Yes, send correct_entry again with the same change and that card's "
+                      "id as card. Or say what you noticed with comment.")
+            entry, added = self._changed(db, key, entry, args, zone)
             return {**self._write(db, key, "entries", args.id, entry), **added}
 
-    def _allowed(self, db, key, card_id, entry_id, version):
-        """A Yes the person gave this agent about this entry, after its last change. It so counts once."""
+    def _allowed(self, db, key, card_id, entry_id, change):
+        """A Yes the person gave this agent to exactly this change of the meal as it still is, so it counts once."""
         found = card_id and self.store.record("cards", card_id, db)
         if not found:
             return False
-        card, card_version, _ = found
+        card = found[0]
         return (card.get("makerID") == agent_id(key) and card.get("entryID") == entry_id
-                and card.get("answer") == "Yes" and card_version > version)
+                and card.get("answer") == "Yes" and "change" in card and json.loads(card["change"]) == change)
 
     def _comment(self, key, args):
         with self.store._tx() as db:
@@ -465,11 +511,26 @@ class Door:
                           '"choices": ["Yes", "No"]}.')
         if args.choices and not args.question:
             raise Refused("choices answer a question. Send a result without them; the person presses Got it.")
+        if args.change and (not args.entry or not args.question or args.choices or not asked(args.change)):
+            raise Refused('A change goes with a question and the meal it is about, and without choices: the person '
+                          'answers Yes or No, such as {"entry": "…", "question": "May I make this change?", '
+                          '"change": {"share": 0.5}}.')
+        zone = self.store.time_zone()
         with self.store._tx() as db:
+            choices, detail, change = args.choices, None, None
             if args.entry:
-                self._entry(db, args.entry)
-            return self._card(db, key, question=args.question, result=args.result, choices=args.choices,
-                              entryID=args.entry)
+                entry, version, _ = self._entry(db, args.entry)
+                # The app shows this under the question, so the person sees which meal and what exactly.
+                detail = f"{meal_name(entry)}, {shown(entry['time'], zone)}"
+                if args.change:
+                    lines = differences(entry, self._changed(db, key, entry, args.change, zone)[0], zone)
+                    if not lines:
+                        raise Refused("That is what the meal holds already, so there is nothing to ask.")
+                    detail += ":\n" + "\n".join(lines)
+                    choices = ["Yes", "No"]
+                    change = json.dumps({"version": version, **asked(args.change)}, sort_keys=True)
+            return self._card(db, key, question=args.question, result=args.result, choices=choices,
+                              entryID=args.entry, detail=detail, change=change)
 
     def _offer_block(self, key, args):
         with self.store._tx() as db:
@@ -477,8 +538,9 @@ class Door:
                               choices=["Add", "Not now"],
                               block={"number": args.number, "face": args.face, "size": args.size})
 
-    def _own_block(self, args):
-        blocks = self._blocks()
+    def _own_block(self, db, args):
+        """The block an agent may write, checked inside the write, so that nothing lands in between."""
+        blocks = self._blocks(db)
         if args.id not in blocks:
             raise Refused(f"Home has no block with the id {args.id}. Take an id from read_blocks.")
         data, version, corrected = blocks[args.id]
@@ -486,23 +548,23 @@ class Door:
             raise Refused(f"This block is at version {version}. Read it with read_blocks and send version {version}.")
         if corrected:
             raise Refused("The person changed this block, so it stays as they left it. Offer another with "
-                          "offer_block, or ask with put_card.")
+                          "offer_block.")
+        if not self.store.record("blocks", args.id, db):
+            # A first block is not in the store yet, and only what is there can be put back.
+            self.store.seed(db, "blocks", args.id, data)
         return data
 
     def _change_block(self, key, args):
-        data = self._own_block(args)
         if args.face is None and args.size is None:
             raise Refused('Send face or size, such as {"id": "…", "version": 0, "face": "trend"}.')
-        data.update({k: v for k, v in (("face", args.face), ("size", args.size)) if v is not None})
         with self.store._tx() as db:
+            data = self._own_block(db, args)
+            data.update({k: v for k, v in (("face", args.face), ("size", args.size)) if v is not None})
             return self._write(db, key, "blocks", args.id, data)
 
     def _remove_block(self, key, args):
-        data = self._own_block(args)
         with self.store._tx() as db:
-            if not self.store.record("blocks", args.id, db):
-                # A first block is not in the store yet, and only what is there can be removed and undone.
-                self.store.agent_write(db, key, "blocks", args.id, data)
+            self._own_block(db, args)
             return self._write(db, key, "blocks", args.id, None)
 
     def _undo(self, key, args):
@@ -516,15 +578,16 @@ class Door:
 
     def overview(self):
         """For the app's profile card: each agent with its rights, and what agents did in the last 30 days."""
-        agents = [{"id": key.id, "name": key.name, "rights": sorted(key.rights), "wakes": bool(key.wake)}
+        agents = [{"id": key.id, "name": key.name, "on": key.on, "rights": sorted(key.rights), "wakes": bool(key.wake)}
                   for key, _ in self.store.agents()]
         with self.store._open() as db:
             rows = db.execute(
                 f"SELECT c.n, c.maker, r.kind, c.before, c.after, c.at, {self.store.newest}, c.undone FROM changes c"
                 " JOIN records r ON r.n=c.record WHERE c.agent IS NOT NULL AND c.at>? ORDER BY c.n DESC LIMIT 50",
                 (self.store.clock() - 30 * 24 * 60 * 60,)).fetchall()
+        zone = self.store.time_zone()
         did = [{"change": n, "agent": maker.rsplit(" #", 1)[0],
-                "what": describe(kind, before and json.loads(before), after and json.loads(after)),
+                "what": describe(kind, before and json.loads(before), after and json.loads(after), zone),
                 "at": at, "undoable": bool(newest) and not undone, "undone": bool(undone)}
                for n, maker, kind, before, after, at, newest, undone in rows]
         return {"agents": agents, "did": did}
@@ -533,7 +596,7 @@ class Door:
         """Tells each agent with a wake address that something is new, and nothing about it."""
         for key, secret in self.store.agents():
             hidden = {"memory", "areas"} | (set() if "health" in key.rights else {"health"})
-            if key.wake and "read" in key.rights and kinds - hidden:
+            if key.on and key.wake and "read" in key.rights and kinds - hidden:
                 threading.Thread(target=send_wake, args=(key.wake, secret), daemon=True).start()
 
     # MCP
@@ -596,21 +659,17 @@ class Door:
             return JSONResponse(answer, status)
 
 
-def describe(kind, before, after):
+def describe(kind, before, after, zone):
     """One line of what a change did, for the person."""
     data = after or before
     if kind == "entries":
-        names = ", ".join(i["name"] for i in plate_of(data)["items"]) or data.get("words") or "no food"
         if before is None:
-            return f"Added a meal: {names}"
+            return f"Added a meal: {meal_name(data)}"
         if after is None:
-            return f"Removed a meal: {names}"
-        old = {i["name"]: i["grams"] for i in plate_of(before)["items"]}
-        grams = [f"{i['name']} {old[i['name']]} g to {i['grams']} g" for i in plate_of(after)["items"]
-                 if old.get(i["name"], i["grams"]) != i["grams"]]
-        return "Corrected a meal: " + (", ".join(grams) or names)
+            return f"Removed a meal: {meal_name(data)}"
+        return f"Corrected a meal: {', '.join(differences(before, after, zone)) or meal_name(data)}"
     if kind == "events":
-        return f"Commented: {data.get('words')}"
+        return f"{'Took back a comment' if after is None else 'Commented'}: {data.get('words')}"
     if kind == "cards":
         what = "Offered a block" if data.get("block") else "Asked" if data.get("question") else "Told you"
         return f"{'Took back: ' if after is None else ''}{what}: {data.get('question') or data.get('result')}"
@@ -682,14 +741,15 @@ TOOLS = {
         "now if left out; share is how much of it was eaten, 1 for all.",
         {"items": MEAL, "time": "2026-05-04T12:30+02:00", "words": "rice and chicken"}, WRITTEN),
     "correct_entry": _tool(
-        "correct", CorrectEntry, "Change a meal. Send the version you read. items replaces the whole list. card is "
-        "a card the person answered Yes, needed where they corrected the meal themselves.",
+        "correct", CorrectEntry, "Change a meal. Send the version you read. items replaces the whole list. Where the "
+        "person corrected the meal themselves, card is needed: your card with this exact change, answered Yes.",
         {"id": ENTRY, "version": 42, "items": [{"name": "rice", "grams": 200}]}, {**WRITTEN, "version": 43, "change": 43}),
     "comment": _tool("comment", Comment, "Say something about one meal. It shows on the meal with your name.",
                      {"entry": ENTRY, "text": "That is a good amount of protein."}, WRITTEN),
     "put_card": _tool(
         "comment", PutCard, "Put one question (with up to 3 choices, or answered in words) or one result on the "
-        "person's Home. One card shows at a time, the rest wait. entry says which meal it is about.",
+        "person's Home. One card shows at a time, the rest wait. entry says which meal it is about. change asks "
+        "to correct that meal (items, share, time or words): the card shows it with Yes and No.",
         {"question": "Did you train today?", "choices": ["Yes", "No"]}, {**WRITTEN, "id": CARD}),
     "read_card": _tool("comment", ReadCard, "Whether the person answered your card, and what they said.", {"id": CARD},
                        {"id": CARD, "answered": True, "answer": "Yes"}),
@@ -719,7 +779,7 @@ GUIDE = "\n".join([
     "(\"rice\", \"chicken breast\"); a new one counts once the iPhone has opened.",
     "- Every write returns a change number for undo, and a record's version. Send the version you read; "
     "if it changed meanwhile you are told the new one.",
-    "- What the person corrected stays. Ask with put_card before you change it.",
+    "- What the person corrected stays. Ask with put_card and the exact change before you make it.",
     "- Wake: if the person gave you a wake address, a POST with the body {} arrives when something is new. "
     "Check X-Healthr-Signature: \"v1=\" + hex HMAC-SHA256 of \"<X-Healthr-Timestamp>.{}\" with your wake "
     "secret, and refuse a timestamp older than five minutes. Then call read_events with your last mark.", "",

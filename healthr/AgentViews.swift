@@ -11,10 +11,17 @@ struct AgentCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(card.by ?? "").font(.caption).foregroundStyle(.secondary)
                 Text(card.question ?? card.result ?? "").font(.headline).fixedSize(horizontal: false, vertical: true)
+                if let detail = card.detail {
+                    Text(detail).font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 if card.question == nil {
-                    button("Got it", card)
+                    button("Got it", card, filled: true)
                 } else if let choices = card.choices {
-                    HStack { ForEach(choices, id: \.self) { button($0, card) } }
+                    // In a row where they fit, else one under another, as long choices and large text need.
+                    ViewThatFits(in: .horizontal) {
+                        HStack { buttons(choices, card) }
+                        VStack(alignment: .leading) { buttons(choices, card) }
+                    }
                 } else {
                     HStack {
                         TextField("Your answer", text: $words).textFieldStyle(.roundedBorder)
@@ -30,11 +37,15 @@ struct AgentCard: View {
         }
     }
 
-    private func button(_ title: String, _ card: Card) -> some View {
+    private func buttons(_ choices: [String], _ card: Card) -> some View {
+        ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in button(choice, card, filled: index == 0) }
+    }
+
+    private func button(_ title: String, _ card: Card, filled: Bool) -> some View {
         Button { meals.answer(card: card.id, title) } label: {
-            Text(title).fontWeight(.semibold).foregroundStyle(.black)
+            Text(title).fontWeight(.semibold).foregroundStyle(filled ? Color.black : .primary)
                 .padding(.horizontal, 20).frame(minHeight: 44)
-                .background(accent, in: Capsule())
+                .background(filled ? accent : Color.primary.opacity(0.08), in: Capsule())
         }.buttonStyle(.plain)
     }
 
@@ -67,27 +78,25 @@ struct AgentsSection: View {
             ForEach(agents.agents) { agent in
                 VStack(alignment: .leading) {
                     Text(agent.name).font(.headline)
+                    Toggle("Connected", isOn: Binding(
+                        get: { agent.on },
+                        set: { on in run { try await meals.set("connected", on: on, agent: agent.id) } }))
                     ForEach(Self.rights, id: \.0) { right, title in
                         Toggle(title, isOn: Binding(
                             get: { agent.rights.contains(right) },
-                            set: { on in
-                                let next = on ? agent.rights + [right] : agent.rights.filter { $0 != right }
-                                run { try await meals.setRights(next, agent: agent.id) }
-                            }))
+                            set: { on in run { try await meals.set(right, on: on, agent: agent.id) } }))
                     }
                     // The store holds no photo, so there is nothing this could open.
                     Toggle("See photos", isOn: .constant(false)).disabled(true)
                     Text("Photos stay on this phone.").font(.caption).foregroundStyle(.secondary)
-                    Button("Switch off \(agent.name)", role: .destructive) {
-                        run { try await meals.switchOff(agent: agent.id) }
-                    }.frame(minHeight: 44)
                 }
             }
-            if let added {
+            if let added, let address = meals.link?.address {
+                let text = added.instructions(for: address)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Copy this now. It is shown only once.").font(.headline)
-                    secret("Key", added.key)
-                    if let value = added.wake_secret { secret("Wake secret", value) }
+                    Text("Give this to the agent now. The key is shown only once.").font(.headline)
+                    Text(text).font(.callout.monospaced()).textSelection(.enabled)
+                    Button("Copy") { UIPasteboard.general.string = text }.frame(minHeight: 44)
                     Button("Done") { self.added = nil }.frame(minHeight: 44)
                 }
             }
@@ -120,14 +129,6 @@ struct AgentsSection: View {
             }
         }
         Color.clear.frame(height: 0).task(id: meals.link) { await load() }
-    }
-
-    private func secret(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.callout.monospaced()).textSelection(.enabled)
-            Button("Copy \(title.lowercased())") { UIPasteboard.general.string = value }.frame(minHeight: 44)
-        }
     }
 
     private func run(_ work: @escaping () async throws -> Void) {

@@ -1,10 +1,9 @@
 import XCTest
 @testable import healthr
 
-/// Intents are those of the task "let any agent read, react, ask and add blocks": what an agent writes shows in
-/// the app with its name, one card at a time, and the person's own change is not overwritten. The write order is
-/// the one decided for the finding on the merged home store. The store's answers below are its own, for an
-/// invented meal.
+/// What an agent writes shows in the app with its name, one card at a time, and the person's own change is not
+/// overwritten: the store takes a phone's write over an agent's and refuses it over another phone's newer one.
+/// The store's answers below are its own, for an invented meal.
 @MainActor
 final class AgentSyncTests: XCTestCase {
     private let link = StoreLink(address: URL(string: "made-up://store")!, key: "made-up", store: "first")
@@ -38,6 +37,11 @@ final class AgentSyncTests: XCTestCase {
             let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
             items += try XCTUnwrap(object["records"] as? [[String: Any]])
         }
+    }
+
+    private actor Flag {
+        private(set) var on = false
+        func set() { on = true }
     }
 
     private func records() async throws -> [StoreRecord] {
@@ -90,6 +94,68 @@ final class AgentSyncTests: XCTestCase {
         XCTAssertEqual(result.result, "Two meals logged.")
         store.update { $0.answer(card: result.id, "Got it") }
         XCTAssertNil(store.snapshot.agentCard)
+    }
+
+    func testABlockFromAnOfferNamesTheAgent() async throws {
+        var store = try await connected()
+        let offer = try XCTUnwrap(store.snapshot.agentCard)
+        store.update { $0.answer(card: offer.id, "Add") }
+        XCTAssertEqual(store.snapshot.home.last?.by, "Robin")
+    }
+
+    func testTwoPhonesSettleOnTheNewerUsualAmount() async throws {
+        var older = FoodMemory(), newer = FoodMemory()
+        older.record(grams: 100, of: "C352000")
+        newer.record(grams: 150, of: "C352000")
+        var first = LocalStore()
+        first.update { $0.foodMemory = older }
+        first.sent(try first.waiting())
+        try first.take([try record("memory", "food", 5, newer)])
+        XCTAssertEqual(first.snapshot.foodMemory?.usualGrams(of: "C352000"), 150)
+        XCTAssertTrue(try first.waiting().isEmpty)
+    }
+
+    func testAStorePutBackFromABackupIsReadWholeAndGetsBackWhatItLost() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let writes = Writes(), asked = Writes(), whole = Data(answer.utf8), link = link
+        // The store now counts from mark 2 and holds only the card an agent put up since it was put back.
+        let after = Data("""
+        {"store":"first","mark":2,"records":[{"kind":"cards","id":"11111111-2222-4333-8444-555555555555",\
+        "data":{"by":"Robin","id":"11111111-2222-4333-8444-555555555555",\
+        "makerID":"A9E00000-0000-4000-8000-000000000002","result":"Back again.","time":820411045.2},\
+        "version":2}],"removed":[]}
+        """.utf8)
+        let putBack = Flag()
+        let meals = Meals(support: folder, saved: { nil }, savedStore: { link }, client: StoreClient(send: { request in
+            let back = await putBack.on
+            var body = Data("{}".utf8)
+            if let sent = request.httpBody { try await writes.add(sent) }
+            else {
+                let since = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first?.value
+                try await asked.add(Data("{\"records\":[{\"since\":\"\(since ?? "")\"}]}".utf8))
+                body = !back ? whole : since == "-1" ? after : Data(#"{"store":"first","mark":2,"records":[],"removed":[]}"#.utf8)
+            }
+            return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }))
+        await meals.sync()
+        await putBack.set()
+        let before = await writes.items.count
+        await meals.sync()
+        let since = await asked.items.compactMap { $0["since"] as? String }
+        XCTAssertEqual(since, ["-1", "4", "-1"])
+        XCTAssertTrue(try XCTUnwrap(meals.store).snapshot.cards.contains { $0.result == "Back again." })
+        // Everything the store lost goes back to it.
+        let again = await writes.items.dropFirst(before).compactMap { $0["id"] as? String }
+        XCTAssertTrue(again.contains(meal))
+    }
+
+    func testWhatANewAgentIsHandedNamesTheStoreTheKeyAndTheGuide() throws {
+        let store = try XCTUnwrap(URL(string: "made-up://store"))
+        let text = NewAgent(key: "hra_made-up").instructions(for: store)
+        XCTAssertTrue(text.contains("Authorization: Bearer hra_made-up"))
+        XCTAssertTrue(text.contains("made-up://store/v1/agent/guide"))
+        XCTAssertTrue(text.contains("made-up://store/mcp"))
     }
 
     func testAnUnsentChangeStaysUntilTheStoreRefusesIt() async throws {

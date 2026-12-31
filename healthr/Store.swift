@@ -40,6 +40,8 @@ struct Block: Codable, Equatable, Identifiable {
     var parts: [String]
     var homePosition: Int?
     var widget: Bool
+    /// The name of the agent that offered it.
+    var by: String? = nil
 }
 
 struct Card: Codable, Equatable, Identifiable {
@@ -55,6 +57,10 @@ struct Card: Codable, Equatable, Identifiable {
     var choices: [String]? = nil
     var entryID: UUID? = nil
     var block: OfferedBlock? = nil
+    /// The meal it is about and what a Yes would change, in the store's words.
+    var detail: String? = nil
+    /// That change as the store compares it, sent back untouched with the answer.
+    var change: String? = nil
 }
 
 struct OfferedBlock: Codable, Equatable {

@@ -73,7 +73,7 @@ python3 -m venv .venv && .venv/bin/pip install -r store/requirements.txt
 - The store keeps a removed meal's data for 30 days, then deletes it from its database. Backups you make of that folder are yours to expire.
 - `keys` lists the connected phones and agents and `revoke <number>` switches one off. The data folder is `~/.healthr-store`, or set `--data`.
 
-Which write wins: every record has a version, and a phone sends the version it last saw. A phone's write beats anything agents wrote since. It loses to what another phone wrote since. A removed record comes back only from the phone that removed it or saw the removal, and its id is kept after its content is deleted, so that an old copy of the app cannot bring it back. An app from before versions can add to a newer store but cannot change what is already there.
+Which write wins: every record has a version, and a phone sends the version it last saw. A phone's write beats anything agents wrote since. It loses to what another phone wrote since. A removed record comes back only from the phone that removed it or saw the removal, and its id is kept after its content is deleted, so that an old copy of the app cannot bring it back. An app from before versions can add to a newer store and change what it wrote last or what only agents wrote; what another phone wrote last is refused.
 
 ### Agents
 
@@ -81,7 +81,7 @@ Any agent can read your meals and work with them, each with a key of its own. In
 
 - Give the agent the store's address and its key. It reads `GET /v1/agent/guide`, or the resource `healthr://guide` over MCP (streamable HTTP at `/mcp`), which lists every tool with a worked example.
 - It can read days and changes, add and correct meals, comment, put up one card with a question or a result, offer, change and remove blocks on Home, and undo its own changes. Each has a switch: Read, Comment, Correct, Add blocks and Apple Health numbers, which starts off. There are no photos to give it: they stay on your phone.
-- Every change carries the agent's name and can be undone for 30 days, under What agents did. What you corrected, an agent changes only after you answer Yes to its card. A new agent key works at once; Switch off ends it at once.
+- Every change carries the agent's name and can be undone for 30 days, under What agents did. A meal you corrected, an agent changes only after you answer Yes to a card that shows that exact change. A new agent key works at once; switching Connected off refuses it at once, and on again lets the same key back in.
 - With a wake address (https, or a program on the store's own computer), the agent gets a signed request with no content when something new happens. The guide says how to check the signature.
 
 Keys, one-time codes, the request size guard and undo follow [Katori](licenses/Katori-MIT.txt) by OpenVibes (MIT).

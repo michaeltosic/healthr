@@ -134,8 +134,9 @@ extension Snapshot {
         guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
         cards[index].answer = answer
         if answer == "Add", let offer = cards[index].block {
+            let maker = cards[index].by
             editHome { $0.append(Block(id: UUID(), number: offer.number, face: offer.face, size: offer.size,
-                                       parts: [], homePosition: nil, widget: false)) }
+                                       parts: [], homePosition: nil, widget: false, by: maker)) }
         }
     }
 
@@ -209,7 +210,9 @@ extension LocalStore {
                 guard let json = record.json else { continue }
                 let theirs = try JSONDecoder().decode(FoodMemory.self, from: json)
                 var merged = next.foodMemory ?? theirs
-                merged.add(theirs)
+                // Merging keeps this phone's amounts, so with nothing of its own to send it takes the store's,
+                // or two phones would overwrite each other for good.
+                if let mine = own[key], state.sent[key] == mine.hash { merged = theirs } else { merged.add(theirs) }
                 next.foodMemory = merged
                 var alone = Snapshot()
                 alone.foodMemory = theirs
@@ -250,6 +253,8 @@ extension LocalStore {
         var state = synced ?? SyncState()
         // What was sent to another store says nothing about this one.
         if state.store != store { state = SyncState() }
+        // The store may hold an older food memory than this phone sent, so the two are merged.
+        state.sent[memoryKey] = nil
         synced = state
         let taken = try take(records)
         state = synced ?? state
@@ -299,6 +304,8 @@ struct Agents: Decodable, Equatable {
     struct Agent: Decodable, Equatable, Identifiable {
         var id: Int
         var name: String
+        /// Off refuses every action and keeps the key.
+        var on: Bool
         var rights: [String]
         var wakes: Bool
     }
@@ -318,6 +325,16 @@ struct Agents: Decodable, Equatable {
 struct NewAgent: Decodable, Equatable {
     var key: String
     var wake_secret: String?
+
+    /// All an agent needs to come in, as one text to hand it.
+    func instructions(for store: URL) -> String {
+        let text = ["healthr home store: \(store.absoluteString)",
+                    "Send this header with every request: Authorization: Bearer \(key)",
+                    "Read first: GET \(store.appending(path: "v1/agent/guide").absoluteString)",
+                    "Over MCP (streamable HTTP): \(store.appending(path: "mcp").absoluteString), resource healthr://guide"]
+            + (wake_secret.map { ["Wake secret: \($0)"] } ?? [])
+        return text.joined(separator: "\n")
+    }
 }
 
 /// The store's HTTP interface.
@@ -380,13 +397,10 @@ struct StoreClient {
         return try JSONDecoder().decode(NewAgent.self, from: await request(link.address, "v1/agents", key: link.key, body: body))
     }
 
-    func setRights(_ rights: [String], agent: Int, at link: StoreLink) async throws {
+    /// One right, or `connected` for the agent as a whole.
+    func set(_ right: String, on: Bool, agent: Int, at link: StoreLink) async throws {
         _ = try await request(link.address, "v1/agents/\(agent)", key: link.key,
-                              body: JSONSerialization.data(withJSONObject: ["rights": rights]))
-    }
-
-    func switchOff(agent: Int, at link: StoreLink) async throws {
-        _ = try await request(link.address, "v1/agents/\(agent)", key: link.key, method: "DELETE")
+                              body: JSONSerialization.data(withJSONObject: ["right": right, "on": on] as [String: Any]))
     }
 
     func undo(change: Int, at link: StoreLink) async throws {

@@ -36,6 +36,8 @@ KEEP = 30 * DAY  # how long a removal or a change can be undone, and how long it
 CODE_LIFE = 15 * 60
 MAX_BODY = 8 * 1024 * 1024
 RIGHTS = ("read", "comment", "correct", "add_blocks", "health")
+# Makers that are agents; the app and the tools write the same form.
+AGENT_ID = "A9E00000-0000-4000-8000-"
 # No right gives photos: the store holds none.
 NEW_AGENT = ("read", "comment", "correct", "add_blocks")
 
@@ -43,7 +45,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- rights NULL is a phone, which is the person. wake_secret signs wake requests, so it cannot be a fingerprint.
 CREATE TABLE IF NOT EXISTS keys(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, hash TEXT UNIQUE NOT NULL,
-    created REAL NOT NULL, rights TEXT, wake TEXT, wake_secret TEXT);
+    created REAL NOT NULL, rights TEXT, wake TEXT, wake_secret TEXT, off INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS codes(hash TEXT PRIMARY KEY, expires REAL NOT NULL);
 -- n is the order records first arrived in, which a restore gives back.
 -- version is the number of the record's newest change. person and pkey are the version and key of the newest
@@ -61,7 +63,7 @@ CREATE TABLE IF NOT EXISTS changes(n INTEGER PRIMARY KEY AUTOINCREMENT,
     counted INTEGER NOT NULL DEFAULT 0);
 """
 # Columns a database made before agents lacks.
-ADDED = {"keys": ("rights TEXT", "wake TEXT", "wake_secret TEXT"),
+ADDED = {"keys": ("rights TEXT", "wake TEXT", "wake_secret TEXT", "off INTEGER NOT NULL DEFAULT 0"),
          "records": ("version INTEGER NOT NULL DEFAULT 0", "person INTEGER NOT NULL DEFAULT 0", "pkey INTEGER",
                      "corrected INTEGER NOT NULL DEFAULT 0", "agent INTEGER", "by TEXT"),
          "changes": ("agent INTEGER", "undone INTEGER NOT NULL DEFAULT 0", "counted INTEGER NOT NULL DEFAULT 0")}
@@ -81,6 +83,7 @@ class Key:
     name: str
     rights: frozenset | None
     wake: str | None = None
+    on: bool = True
 
     @property
     def phone(self):
@@ -93,6 +96,20 @@ class Key:
 
 def _canonical(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _agent_of(maker):
+    """The key id in an agent's maker id, else None."""
+    return int(maker[len(AGENT_ID):], 16) if maker.startswith(AGENT_ID) else None
+
+
+def _already_corrected(kind, rid, data):
+    """Whether a record that arrives new already holds the person's correction: a meal changed by the person after
+    it was logged, or a first block that is no longer as Home first shows it."""
+    held = json.loads(data)
+    if kind == "blocks":
+        return rid in healthr_agents.FIRST_HOME and held != healthr_agents.FIRST_HOME[rid]
+    return kind == "entries" and any(_agent_of(v["makerID"]) is None for v in (held.get("meal") or [])[1:])
 
 
 def _same(one, other):
@@ -172,18 +189,32 @@ class Store:
 
     def who(self, key):
         with self._open() as db:
-            row = db.execute("SELECT id, name, rights, wake FROM keys WHERE hash=?", (_hash(key),)).fetchone()
+            row = db.execute("SELECT id, name, rights, wake FROM keys WHERE hash=? AND NOT off",
+                             (_hash(key),)).fetchone()
         return Key(row[0], row[1], None if row[2] is None else frozenset(json.loads(row[2])), row[3]) if row else None
 
     def agents(self):
         with self._open() as db:
-            rows = db.execute("SELECT id, name, rights, wake, wake_secret FROM keys WHERE rights IS NOT NULL ORDER BY id")
-            return [(Key(i, name, frozenset(json.loads(rights)), wake), secret) for i, name, rights, wake, secret in rows]
+            rows = db.execute("SELECT id, name, rights, wake, wake_secret, off FROM keys WHERE rights IS NOT NULL"
+                              " ORDER BY id")
+            return [(Key(i, name, frozenset(json.loads(rights)), wake, not off), secret)
+                    for i, name, rights, wake, secret, off in rows]
 
-    def set_rights(self, key_id, rights):
+    def switch(self, key_id, right, on):
+        """One switch of one agent, so that two set quickly never undo each other. `connected` refuses every
+        action while it is off and keeps the key, so that the same agent can be let in again."""
         with self._tx() as db:
-            return db.execute("UPDATE keys SET rights=? WHERE id=? AND rights IS NOT NULL",
-                              (json.dumps([r for r in RIGHTS if r in rights]), key_id)).rowcount > 0
+            row = db.execute("SELECT rights FROM keys WHERE id=? AND rights IS NOT NULL", (key_id,)).fetchone()
+            if not row:
+                return False
+            if right == "connected":
+                db.execute("UPDATE keys SET off=? WHERE id=?", (not on, key_id))
+            else:
+                held = set(json.loads(row[0]))
+                held = held | {right} if on else held - {right}
+                db.execute("UPDATE keys SET rights=? WHERE id=?",
+                           (json.dumps([r for r in RIGHTS if r in held]), key_id))
+            return True
 
     def keys(self):
         with self._open() as db:
@@ -245,9 +276,13 @@ class Store:
                 row = db.execute("SELECT data, deleted, version, person, pkey, agent FROM records"
                                  " WHERE kind=? AND id=?", (kind, rid)).fetchone()
                 if gone:
-                    if data is not None:
+                    if data is None:
+                        continue
+                    # Health numbers carry no version: Apple Health says again what a day holds.
+                    if kind != "health" and base < gone[0]:
                         kept.append({"kind": kind, "id": rid, "version": gone[0], "data": None})
-                    continue
+                        continue
+                    db.execute("DELETE FROM gone WHERE kind=? AND id=?", (kind, rid))
                 current = row[0] if row and row[1] is None else None
                 if _same(data, current):
                     if row:
@@ -258,7 +293,8 @@ class Store:
                                        (key.id, kind, rid))
                     continue
                 if item.get("counted"):
-                    allowed = row is not None and base == row[2]
+                    # No row: the store was put back from an older backup, and refusing would remove the meal.
+                    allowed = row is None or base == row[2]
                 elif row is None or kind == "health" or row[4] == key.id:
                     allowed = True
                 elif current is None and row[5] is None:
@@ -301,12 +337,28 @@ class Store:
         if not counted:
             db.execute("UPDATE records SET agent=?, by=? WHERE n=?", (agent, key.name, record))
             if key.phone:
+                corrected = data is not None and (before is not None or
+                                                  (row is None and _already_corrected(kind, rid, data)))
                 db.execute("UPDATE records SET person=version, pkey=?, corrected=corrected OR ? WHERE n=?",
-                           (key.id, before is not None and data is not None, record))
+                           (key.id, corrected, record))
+        elif row is None:
+            # Counting a meal the store lost leaves its maker the one the meal names.
+            last = json.loads(data)["meal"][-1]
+            db.execute("UPDATE records SET agent=?, by=? WHERE n=?",
+                       (_agent_of(last["makerID"]), last.get("by"), record))
         return change
 
     def agent_write(self, db, key, kind, rid, data):
         return self._set(db, key, kind, rid, None if data is None else _canonical(data))
+
+    def seed(self, db, kind, rid, data):
+        """Stores a first block as Home shows it, before an agent changes it. It is nobody's change, so it is not
+        listed and cannot be undone, and undoing the agent's change brings it back."""
+        data = _canonical(data)
+        record = db.execute("INSERT INTO records(kind, id, data) VALUES(?, ?, ?)", (kind, rid, data)).lastrowid
+        change = db.execute("INSERT INTO changes(record, after, maker, at) VALUES(?, ?, 'healthr', ?)",
+                            (record, data, self.clock())).lastrowid
+        db.execute("UPDATE records SET version=? WHERE n=?", (change, record))
 
     def undo(self, key, change):
         """Puts back what a change replaced, unless something newer changed the record. A phone may undo its own
@@ -364,8 +416,9 @@ class NewAgent(BaseModel):
     wake: str | None = Field(default=None, max_length=300)
 
 
-class Rights(BaseModel):
-    rights: list[Literal["read", "comment", "correct", "add_blocks", "health"]]
+class Switch(BaseModel):
+    right: Literal["connected", "read", "comment", "correct", "add_blocks", "health"]
+    on: bool
 
 
 class SizeGuard:
@@ -459,14 +512,8 @@ def create_app(store):
         return {"key": key, "wake_secret": secret}
 
     @app.post("/v1/agents/{key_id}")
-    def rights(key_id: int, body: Rights, _: Phone):
-        if not store.set_rights(key_id, body.rights):
-            raise HTTPException(404, "No agent has that number.")
-        return {}
-
-    @app.delete("/v1/agents/{key_id}")
-    def switch_off(key_id: int, _: Phone):
-        if not any(agent.id == key_id for agent, _ in store.agents()) or not store.revoke(key_id):
+    def switch(key_id: int, body: Switch, _: Phone):
+        if not store.switch(key_id, body.right, body.on):
             raise HTTPException(404, "No agent has that number.")
         return {}
 

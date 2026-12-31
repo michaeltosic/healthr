@@ -1,7 +1,8 @@
-"""Intents are those of the task "let any agent read, react, ask and add blocks": named keys with rights that
-switch off at once, no health number without the health right, a guide an agent can work from, a signed wake
-with no content, changes that name their maker and can be undone, and the person's correction winning. The
-write order is the one decided for the finding on the merged home store. Meals and numbers are invented."""
+"""Any agent may read, react, ask and add blocks under these rules: named keys with rights that switch off at
+once, no health number without the health right, a guide an agent can work from, a signed wake with no content,
+changes that name their maker and can be undone, and the person's correction winning. A phone's write beats what
+agents wrote since and loses to what another phone wrote since, and a removed record stays removed unless the
+phone that brings it back saw the removal. Meals and numbers are invented."""
 import hashlib
 import hmac
 import http.server
@@ -51,8 +52,14 @@ class Agents(unittest.TestCase):
         answer = self.client.post("/v1/agents", json={"name": name, "wake": wake}, headers=self.phone).json()
         headers = {"Authorization": "Bearer " + answer["key"]}
         if rights is not None:
-            self.client.post(f"/v1/agents/{self.number(name)}", json={"rights": rights}, headers=self.phone)
+            for right in ("read", "comment", "correct", "add_blocks", "health"):
+                self.switch(name, right, right in rights)
         return headers
+
+    def switch(self, name, right, on):
+        answer = self.client.post(f"/v1/agents/{self.number(name)}", json={"right": right, "on": on},
+                                  headers=self.phone)
+        self.assertEqual(answer.status_code, 200, answer.text)
 
     def number(self, name):
         listed = self.client.get("/v1/agents", headers=self.phone).json()["agents"]
@@ -102,7 +109,7 @@ class Agents(unittest.TestCase):
     def test_a_switched_off_key_is_refused_on_every_action(self):
         self.log()
         robin = self.agent()
-        self.assertEqual(self.client.delete(f"/v1/agents/{self.number('Robin')}", headers=self.phone).status_code, 200)
+        self.switch("Robin", "connected", False)
         answers = [self.call(robin, name, **tool["example"]) for name, tool in TOOLS.items()]
         answers += [self.client.get("/v1/agent/guide", headers=robin), self.mcp(robin, "tools/list"),
                     self.mcp(robin, "tools/call", {"name": "read_days", "arguments": {}}),
@@ -111,6 +118,16 @@ class Agents(unittest.TestCase):
                     self.client.get("/v1/agents", headers=robin)]
         for answer in answers:
             self.assertEqual(answer.status_code, 401, answer.text)
+        # The same key is let in again.
+        self.switch("Robin", "connected", True)
+        self.ok(robin, "read_days")
+
+    def test_one_switch_leaves_the_others_as_they_are(self):
+        self.agent()
+        self.switch("Robin", "read", False)
+        self.switch("Robin", "comment", False)
+        [listed] = self.client.get("/v1/agents", headers=self.phone).json()["agents"]
+        self.assertEqual(listed["rights"], ["add_blocks", "correct"])
 
     def test_an_agent_key_opens_nothing_of_the_phone(self):
         robin = self.agent()
@@ -118,7 +135,7 @@ class Agents(unittest.TestCase):
                        self.client.post("/v1/records", json={"records": []}, headers=robin),
                        self.client.get("/v1/agents", headers=robin),
                        self.client.post("/v1/agents", json={"name": "more"}, headers=robin),
-                       self.client.post(f"/v1/agents/{self.number('Robin')}", json={"rights": ["health"]},
+                       self.client.post(f"/v1/agents/{self.number('Robin')}", json={"right": "health", "on": True},
                                         headers=robin)):
             self.assertEqual(answer.status_code, 403)
         self.assertEqual(self.call(self.phone, "read_days").status_code, 401)
@@ -207,6 +224,14 @@ class Agents(unittest.TestCase):
         self.send("entries", MEAL, meal(), base=first)
         self.assertEqual(self.grams(), 150)
 
+    def test_a_long_removed_meal_returns_from_a_phone_that_saw_the_removal(self):
+        first = self.log()
+        removal = self.send("entries", MEAL, None, base=first)["versions"][f"entries/{MEAL}"]
+        self.now += KEEP
+        self.store.sweep()
+        self.send("entries", MEAL, meal(), base=removal)
+        self.assertEqual(self.grams(), 150)
+
     def test_the_id_of_a_removed_meal_is_kept_after_its_content_is_gone(self):
         first = self.log(words="saffron risotto")
         robin = self.agent()
@@ -244,24 +269,47 @@ class Agents(unittest.TestCase):
         self.assertIsNone(self.held(rid=added["id"]))
 
 
-    def test_what_the_person_corrected_an_agent_changes_only_after_a_yes(self):
+    def test_what_the_person_corrected_an_agent_changes_only_as_the_yes_card_showed(self):
         first = self.log()
         second = self.send("entries", MEAL, meal(grams=180), base=first)["versions"][f"entries/{MEAL}"]
         robin = self.agent()
-        less = [{"name": "rice", "grams": 90}]
-        refused = self.call(robin, "correct_entry", id=MEAL, version=second, items=less)
+        less = {"items": [{"name": "rice", "grams": 90}]}
+        refused = self.call(robin, "correct_entry", id=MEAL, version=second, **less)
         self.assertIn("put_card", refused.json()["error"])
-        card = self.ok(robin, "put_card", question="Make the rice 90 g?", choices=["Yes", "No"], entry=MEAL)["id"]
-        self.assertEqual(self.call(robin, "correct_entry", id=MEAL, version=second, items=less,
-                                   card=card).status_code, 409)
-        data = self.held("cards", card)
-        self.send("cards", card, {**data, "answer": "Yes"}, base=999)
-        self.assertEqual(self.ok(robin, "read_card", id=card)["answer"], "Yes")
-        third = self.ok(robin, "correct_entry", id=MEAL, version=second, items=less, card=card)["version"]
+        unrelated = self.ok(robin, "put_card", question="Did it taste good?", choices=["Yes", "No"], entry=MEAL)["id"]
+        card = self.ok(robin, "put_card", question="May I change the rice?", entry=MEAL, change=less)["id"]
+        shown = self.held("cards", card)
+        self.assertEqual((shown["choices"], shown["detail"]),
+                         (["Yes", "No"], "rice, 4 May 12:30:\nrice 180 g to 90 g"))
+        def tried(with_card, **change):
+            return self.call(robin, "correct_entry", id=MEAL, version=second, card=with_card, **change).status_code
+        self.assertEqual(tried(card, **less), 409)
+        for rid in (unrelated, card):
+            self.send("cards", rid, {**self.held("cards", rid), "answer": "Yes"}, base=999)
+        self.assertEqual(tried(unrelated, **less), 409)
+        self.assertEqual(tried(card, items=[{"name": "rice", "grams": 10}]), 409)
+        third = self.ok(robin, "correct_entry", id=MEAL, version=second, card=card, **less)["version"]
         self.assertEqual(self.grams(), 90)
-        # The yes was for that change only.
-        self.assertEqual(self.call(robin, "correct_entry", id=MEAL, version=third,
-                                   items=[{"name": "rice", "grams": 10}], card=card).status_code, 409)
+        # The yes was for that change of the meal as it then was.
+        self.assertEqual(self.call(robin, "correct_entry", id=MEAL, version=third, card=card, **less).status_code, 409)
+
+    def test_a_meal_corrected_before_the_store_first_got_it_is_the_persons(self):
+        data = meal(grams=150)
+        data["meal"].append({**data["meal"][0], "time": NOON + 60})
+        version = self.send("entries", MEAL, data)["versions"][f"entries/{MEAL}"]
+        answer = self.call(self.agent(), "correct_entry", id=MEAL, version=version, words="x")
+        self.assertIn("corrected", answer.json()["error"])
+
+    def test_a_counted_meal_the_store_no_longer_has_is_taken_back_with_its_maker(self):
+        # What a phone holds after a store is put back from before an agent added a meal.
+        data = meal()
+        maker = "A9E00000-0000-4000-8000-000000000002"
+        data["makerID"] = maker
+        data["meal"][0].update(makerID=maker, by="Robin")
+        answer = self.send("entries", MEAL, data, base=7, counted=True)
+        self.assertEqual((answer["kept"], self.grams()), ([], 150))
+        [event] = self.ok(self.agent(), "read_events")["events"]
+        self.assertEqual(event["by"], "Robin")
 
     def test_every_change_names_its_maker_and_can_be_undone(self):
         first = self.log()
@@ -317,6 +365,44 @@ class Agents(unittest.TestCase):
         offer = self.ok(robin, "offer_block", number="steps", face="pareto")
         card = self.held("cards", offer["id"])
         self.assertEqual((card["choices"], card["block"]["number"], card["by"]), (["Add", "Not now"], "steps", "Robin"))
+
+    def block(self, agent, rid):
+        return next((b for b in self.ok(agent, "read_blocks")["blocks"] if b["id"] == rid), None)
+
+    def test_undo_gives_back_a_first_block_an_agent_changed_or_removed(self):
+        robin = self.agent()
+        first = self.ok(robin, "read_blocks")["blocks"][0]
+        changed = self.ok(robin, "change_block", id=first["id"], version=0, face="trend")
+        [did] = self.client.get("/v1/agents", headers=self.phone).json()["did"]
+        self.assertEqual(did["what"], "Changed a block: Protein")
+        self.client.post(f"/v1/changes/{changed['change']}/undo", headers=self.phone)
+        self.assertEqual(self.block(robin, first["id"])["face"], "today")
+        second = self.ok(robin, "read_blocks")["blocks"][1]
+        removed = self.ok(robin, "remove_block", id=second["id"], version=0)
+        self.assertIsNone(self.block(robin, second["id"]))
+        self.client.post(f"/v1/changes/{removed['change']}/undo", headers=self.phone)
+        self.assertEqual(self.block(robin, second["id"])["face"], "today")
+
+    def test_a_first_block_the_person_changed_before_connecting_stays(self):
+        rid = "00000000-0000-0000-0001-000000000000"
+        block = {"id": rid, "number": "protein", "face": "trend", "size": 2, "parts": [], "widget": False}
+        version = self.send("blocks", rid, block)["versions"][f"blocks/{rid}"]
+        answer = self.call(self.agent(), "change_block", id=rid, version=version, size=1)
+        self.assertIn("The person changed this block", answer.json()["error"])
+
+    def test_the_list_of_what_agents_did_names_every_part_that_changed(self):
+        robin = self.agent()
+        added = self.ok(robin, "add_entry", items=[{"name": "rice", "grams": 100}, {"name": "egg", "grams": 50}],
+                        time="2026-05-04T12:30+00:00")
+        self.ok(robin, "correct_entry", id=added["id"], version=added["version"], share=0.5, words="half of it",
+                time="2026-05-04T13:00+00:00",
+                items=[{"name": "rice", "grams": 90}, {"name": "papaya", "grams": 80}])
+        note = self.ok(robin, "comment", entry=added["id"], text="Nice.")
+        self.ok(robin, "undo", change=note["change"])
+        did = [d["what"] for d in self.client.get("/v1/agents", headers=self.phone).json()["did"]]
+        self.assertEqual(did[0], "Took back a comment: Nice.")
+        self.assertEqual(did[2], "Corrected a meal: rice 100 g to 90 g, took out egg, added papaya 80 g, "
+                                 "eaten 1× to 0.5×, time 4 May 12:30 to 4 May 13:00, words “” to “half of it”")
 
     def test_an_agent_reads_no_other_agents_card(self):
         card = self.ok(self.agent(), "put_card", question="Did you train?")["id"]

@@ -131,14 +131,7 @@ struct ReminderCard<Other: View>: View {
     var body: some View {
         // The clock alone makes a reminder due, so the card looks again each minute.
         TimelineView(.everyMinute) { context in
-            if on && Reminders.shared.denied {
-                card {
-                    Text("Reminders cannot be sent: notifications are off for healthr in iOS Settings.")
-                    Button("Open Settings") {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-                    }.frame(minHeight: 44)
-                }
-            } else if on, let due = meals.store?.snapshot.reminders(now: context.date, notNow: Reminders.ids(notNow))
+            if on, let due = meals.store?.snapshot.reminders(now: context.date, notNow: Reminders.ids(notNow))
                 .first(where: { $0.fire <= context.date }) {
                 card {
                     Text(due.title(at: context.date)).font(.headline)
@@ -152,6 +145,14 @@ struct ReminderCard<Other: View>: View {
                         Button("Not now") { Task { await Reminders.shared.notNow(due.id) } }
                             .padding(.horizontal).frame(minHeight: 44)
                     }
+                }
+            } else if on && Reminders.shared.denied && meals.store?.snapshot.agentCard == nil {
+                // The notice stays for as long as iOS refuses, so it waits for the cards.
+                card {
+                    Text("Reminders cannot be sent: notifications are off for healthr in iOS Settings.")
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    }.frame(minHeight: 44)
                 }
             } else {
                 other()
