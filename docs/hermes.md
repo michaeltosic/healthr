@@ -60,17 +60,17 @@ API_SERVER_ENABLED=true
 API_SERVER_KEY=the key you just made
 ```
 
-Then start the profile, and keep it running:
+Then start the profile's own gateway, and keep it running:
 
 ```sh
-hermes -p juno gateway run
+hermes -p juno gateway run --force
 ```
 
-To have it start by itself, use `hermes -p juno gateway install`. The server listens on port 8642 of this computer only. If another Hermes already uses that port, add `API_SERVER_PORT=8643` or another free one.
+To have it start by itself, use `hermes -p juno gateway install --force`. `--force` is needed because Hermes otherwise runs one gateway for all profiles; this one serves only this profile. The server listens on port 8642 of this computer only. If another Hermes already uses that port, add `API_SERVER_PORT=8643` or another free one, and use that number below.
 
 The phone needs an HTTPS address. With [Tailscale](../README.md#your-hermes-as-host) on the computer and the iPhone, `tailscale serve --bg 8642` gives one that ends in `ts.net` and that only your own devices reach. Use Serve, never Funnel, which opens it to the internet. Any other HTTPS reverse proxy works too.
 
-Treat the key like a password. It reads this profile's conversations and schedules its jobs. Give this profile a gateway of its own: a key to a gateway that also serves agents with tools reaches those tools.
+Treat the key like a password. It reads this profile's conversations and schedules jobs, and a job can hand a message to another profile on the same computer, which reads it with that profile's tools. A gateway of its own narrows what the key reaches but does not close that. If another profile there can do things you would not trust to your phone, run this one under a separate user account or on another computer.
 
 ## 5. Connect the app
 
@@ -110,7 +110,7 @@ This part is optional. The app's own questions and cards work without it. The sk
    HEALTHR_AGENT_KEY=the agent's key
    ```
 
-3. Switch the connection on and restart the gateway:
+3. Switch the connection on, then stop the gateway and start it again as in step 4:
 
    ```sh
    hermes -p juno config set mcp_servers.healthr.enabled true
