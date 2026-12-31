@@ -1,0 +1,114 @@
+en	diced chicken breast	V416182	V416182
+en	grilled salmon fillet	T410072	-
+en	grilled chicken thigh	V4A5172	V4A5172
+en	shredded chicken	V413132	V413182
+en	roasted turkey breast slices	V486162	-
+en	cooked ground beef	U010132	-
+en	grilled beef steak	Y135432	Y135432
+en	cooked shrimp	T753132	T753132
+en	hard-boiled egg	E111132	-
+en	scrambled eggs	Y720143	Y720143
+en	firm tofu cubes	H861000	H861000
+en	canned tuna	T121902	T121902
+en	steamed white rice	C350222	C350222
+en	cooked brown rice	C351032	C351032
+en	cooked quinoa	C118032	C118032
+en	boiled potatoes	X610042	X610042
+en	roasted potatoes	X651012	-
+en	mashed potatoes	X634012	X631042
+en	cooked spaghetti	E401032	-
+en	slice of whole wheat bread	B101000	B111000
+en	rolled oats	C133000	-
+en	baked sweet potato	K420162	K420162
+en	steamed broccoli florets	G312132	-
+en	cucumber slices	G520100	G520100
+en	fresh spinach leaves	G211100	-
+en	mixed green salad	X201160	-
+en	grated carrots	G620100	G620100
+en	sliced red bell pepper	G543100	G543100
+en	halved cherry tomatoes	G561100	G561100
+en	sautéed mushrooms	K701182	-
+en	steamed green beans	X5A8000	-
+en	avocado slices	F502100	F502100
+en	sliced banana	F503100	F503100
+en	plain Greek yogurt	M141500	M141500
+en	shredded mozzarella cheese	M032100	M032100
+en	crumbled feta cheese	M012200	M012200
+en	chopped walnuts	H120100	H120100
+de	gewürfelte Hähnchenbrust	V416182	-
+de	gegrilltes Lachsfilet	T410072	-
+de	gedämpfter weißer Reis	C350222	-
+de	gekochte Kartoffeln	X610042	-
+de	Rührei	Y720143	-
+de	Vollkornbrot	B101000	-
+de	Haferflocken	C133000	-
+de	griechischer Joghurt	M141500	-
+de	gekochte Nudeln	E401032	-
+de	gedämpfter Brokkoli	G312132	-
+de	Gurkenscheiben	G520100	-
+de	Kirschtomaten	G561100	-
+de	rote Paprika	G543100	-
+de	Magerquark	M713100	-
+de	Olivenöl	Q120000	-
+p	chicken	V413182	V413182
+p	beef	Y180512	Y180512
+p	pork	U533182	U533182
+p	turkey	V486182	V486182
+p	cod	T204182	T204100
+p	shrimp	T753132	T753100
+p	steak	Y135432	-
+p	cheese	M402600	-
+p	lettuce	G105100	G103100
+p	onion	G480100	G480100
+p	garlic	G490100	G490100
+p	corn	G570902	G570902
+p	peas	G760232	G760232
+p	carrots	G620100	G620100
+p	noodles	E432032	-
+p	green beans	X5A8000	G710100
+p	broccoli	G312132	G312100
+p	cucumber	G520100	G520100
+p	zucchini	G582100	-
+p	eggplant	G510182	-
+p	cabbage	G342100	G341100
+p	grapes	F310100	F310100
+p	orange	F603100	F603100
+p	strawberries	F301100	F301100
+p	hazelnuts	H130100	H130100
+p	hummus	H960000	H960000
+p	parmesan	M306400	M306400
+p	mozzarella cheese	M032100	M032100
+p	feta cheese	M012200	M012200
+p	mixed salad	X201160	-
+p	ground beef	U010182	-
+p	lentils	H730132	H730132
+t	diced chicken	V413182	V413182
+t	sliced chicken	V413182	V413182
+t	chicken pieces	V413182	-
+t	chicken strips	Y591112	-
+t	potato wedges	X651012	-
+t	diced potatoes	X610042	X610042
+t	cheese slices	M402600	-
+t	grated cheese	M306400	-
+t	shredded cheese	M402600	-
+t	onion rings	X548812	X548812
+t	bacon strips	W415082	-
+t	diced tomatoes	G561100	G561100
+t	apple slices	F110100	F110100
+t	lemon wedge	F601100	-
+t	diced ham	W424000	W424000
+t	bread slices	B311000	B311000
+t	sliced almonds	H210100	H210100
+t	chopped parsley		-
+t	sliced beef	U131182	Y180512
+t	sliced turkey	V486182	V486182
+t	cubed watermelon	F535100	F535100
+t	sliced mushrooms	K701100	K701100
+t	sliced salami	W140000	W140000
+t	grated parmesan	M306400	-
+t	green pepper	G541100	G541100
+t	bell peppers	G543100	G543100
+t	sweet pepper	G543100	G543100
+t	yellow bell pepper	G542100	G542100
+t	fish sticks	T930182	-
+t	sweet corn	G570902	-
