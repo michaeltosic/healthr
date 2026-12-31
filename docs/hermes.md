@@ -31,6 +31,8 @@ hermes -p juno model
 
 Choose a provider and sign in or paste its key, or choose a custom endpoint for a model server on your own computer, such as LM Studio, Ollama or llama.cpp. Hermes wants a context of at least 64,000 tokens.
 
+The steps here were tried with one local model, Qwen3.5-35B-A3B with its picture part, in llama.cpp. A 9B model read photos but often answered in a shape the app refused; the app then says so and changes nothing.
+
 The model has to see pictures. What happens to a meal photo depends on which you pick:
 
 | Model | Where a meal photo goes | What it costs |
@@ -116,4 +118,8 @@ This part is optional. The app's own questions and cards work without it. The sk
    hermes -p juno config set mcp_servers.healthr.enabled true
    ```
 
-The Hermes then also has the store's tools, each limited by the agent's switches in the app.
+The Hermes then also has these, the store's tools each limited by the agent's switches in the app:
+
+- From the store: `today`, `plate_check`, `propose_goal`, `write_advice`, `write_insight`, `read_days`, `read_events`, `read_blocks`, `add_entry`, `correct_entry`, `comment`, `put_card`, `read_card`, `offer_block`, `change_block`, `remove_block` and `undo`.
+- To read the store's guide and skills: `list_resources` and `read_resource`.
+- From Hermes, to look these up: `tool_search`, `tool_describe` and `tool_call`.
