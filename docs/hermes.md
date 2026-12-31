@@ -21,7 +21,7 @@ hermes profile install healthr/profile --name juno
 
 `juno` is the name your Hermes knows this profile by; choose your own, in lower case, and use it in every command below. The app has its own name field for the host, under the profile.
 
-The profile holds a short character, six skills and the lines in `config.yaml` that switch tools off. It holds no key, model, memory or rules. The app tells the host to answer without tools, so what you see in the app comes mostly from the character.
+The profile holds a short character and the lines in `config.yaml` that switch every tool off. It holds no skills, key, model, memory or rules.
 
 ## 3. Pick a model
 
@@ -82,12 +82,7 @@ Then try it: ask what to eat tonight, say "more protein", ask for your protein t
 
 ## What is switched on
 
-The only built-in tools are the three for skills:
-
-- `skills_list` and `skill_view` let the model read the profile's skills.
-- `skill_manage` lets it write one; a new or changed skill waits for your approval (`/skills` in a Hermes chat).
-
-Terminal, files, browser, web, memory, scheduling, the phone-control toolset `mobile_device` and every other toolset are off. Check with `hermes -p juno tools list`. Hermes also installs a plugin for its own phone app by itself; this profile keeps it disabled.
+No tools: no terminal, files, browser, web, memory, scheduling, skills or the phone-control toolset `mobile_device`. The app tells the host to answer without tools. Check with `hermes -p juno tools list`. Hermes also installs a plugin for its own phone app by itself; this profile keeps it disabled.
 
 Calendars and other services are your own additions, with `hermes -p juno tools` or `hermes -p juno mcp add`. healthr needs none. Every tool you add is reachable with the key above.
 
@@ -98,4 +93,4 @@ git -C healthr pull
 hermes profile update juno
 ```
 
-The update replaces the character, the skills and the manifest, and keeps your `config.yaml` (your model and switches), your `.env`, your conversations and the profile's name. So a later change to the switches in `config.yaml` reaches you only with `hermes profile update juno --force-config`, after which you pick the model again.
+The update replaces the character and the manifest, and keeps your `config.yaml` (your model and switches), your `.env`, your conversations and the profile's name. So a later change to the switches in `config.yaml` reaches you only with `hermes profile update juno --force-config`, after which you pick the model again.

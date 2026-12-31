@@ -1,22 +1,18 @@
 # The healthr host. No model is set here: `hermes -p <name> model` adds yours, and updates keep this file.
 platform_toolsets:
-  # Skills are the only built-in tools: no terminal, files, browser, web, memory or scheduling.
-  api_server: [skills]
-  cli: [skills]
+  # The app tells the host to answer without tools, so none is on.
+  api_server: []
+  cli: []
   cron: []
 agent:
   # The lists above do not cover every kind of turn or a tool that a plugin brings; this one does.
   disabled_toolsets: [a2a, bot_room, browser, catalog, clarify, code_execution, computer_use, connections,
     context_engine, cronjob, delegation, desktop_ui, discord, discord_admin, file, image_gen, kanban,
-    memory, messaging, mobile_device, onboarding, project, session_search, spotify, terminal, todo, tts,
+    memory, messaging, mobile_device, onboarding, project, session_search, skills, spotify, terminal, todo, tts,
     video, video_gen, vision, web, x_search]
 plugins:
   # Hermes installs this by itself; it brings tools that reach a paired phone.
   disabled: [hermes-mobile-app-connector]
-skills:
-  # A skill the model writes waits for your yes.
-  write_approval: true
-  creation_nudge_interval: 0
 memory:
   memory_enabled: false
   user_profile_enabled: false
