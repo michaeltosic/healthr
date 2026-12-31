@@ -79,6 +79,65 @@ final class FoodTests: XCTestCase {
         }
     }
 
+    /// The reported bug: a photo draft showed 62 kcal and 4 g protein, because one word for a cut or colour
+    /// lost the whole food. Expected by hand from the table's rows: 192 + 32 + 15 + 15 + 13 kcal.
+    func testAPhotoDraftWithCutWordsIsCountedWhole() throws {
+        let foods = [Food(name: "diced chicken breast", grams: 140), Food(name: "cauliflower", grams: 90),
+                     Food(name: "cherry tomatoes", grams: 70), Food(name: "red onion", grams: 45),
+                     Food(name: "green bell pepper", grams: 35)]
+        let table = try table()
+        let plate = Plate(items: foods.map { table.item($0, memory: FoodMemory(), known: []) })
+        XCTAssertEqual(plate.items.filter { $0.food == nil }.map(\.name), [])
+        XCTAssertEqual(plate.values["kcal"], 267)
+        XCTAssertEqual(plate.values["protein"], 47)
+    }
+
+    /// The person's correction wins over the guarded lookup of a name with a cut word.
+    func testATaughtFoodWinsWithACutWordToo() throws {
+        let memory = remembering("bell pepper", "G542100")
+        XCTAssertEqual(try best("bell pepper", memory: memory), "Sweet pepper yellow, raw")
+        XCTAssertEqual(try best("sliced bell pepper", memory: memory), "Sweet pepper yellow, raw")
+    }
+
+    /// Names that models and people used, and the traps found while reproducing the bug: a wrong food is worse
+    /// than an open question. Each line of food_names.tsv holds the list, the name, the row a person means and
+    /// the row that is counted, "-" for none. Lists en, de and p are the 84 everyday names; t are the traps.
+    func testNoEverydayNameIsCountedAsAWrongFood() throws {
+        let table = try table()
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("food_names.tsv")
+        var found = 0, open = 0
+        for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
+            let cells = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            let (list, name, meant, counted) = (cells[0], cells[1], cells[2], cells[3])
+            var row: FoodFacts?
+            if case .found(let food, _) = table.match(name) { row = food }
+            XCTAssertEqual(row?.id ?? "-", counted, name)
+            if let row {
+                // Wrong means a different food, seen in the row itself, or more than 25 % off in energy.
+                let expected = try XCTUnwrap(table.food(id: meant)?.per100g.kcal, name)
+                XCTAssertEqual(try XCTUnwrap(row.per100g.kcal), expected, accuracy: expected / 4, name)
+            }
+            if list != "t" { if row == nil { open += 1 } else { found += 1 } }
+        }
+        XCTAssertEqual(found, 50)
+        XCTAssertEqual(open, 34)
+    }
+
+    /// Cheese, noodles, mixed salad and steak have no row that is clearly right, so the person is asked.
+    func testANameForManyFoodsIsAskedUntilThePersonHasSaid() throws {
+        guard case .unknown(let choices) = try table().match("cheese") else { return XCTFail() }
+        XCTAssertEqual(choices.map(\.id), ["M402600", "M303700", "M306400"])
+        let memory = remembering("cheese", "M303700")
+        for words in ["cheese", "grated cheese"] {
+            XCTAssertEqual(try best(words, memory: memory), "Chester (Cheddar) cheese min. 50 % fat in dry matter", words)
+        }
+    }
+
+    /// A stock cube is not liquid stock, though "cube" is also a word for a cut.
+    func testARowThatListsTheCutWordKeepsThatForm() throws {
+        XCTAssertEqual(try best("beef stock cubes"), "Beef bouillon/stock/soup (stock cubes, powder)")
+    }
+
     func testAMatchOffersOtherRowsForCorrection() throws {
         guard case .found(let food, let close) = try table().match("banana") else { return XCTFail() }
         XCTAssertEqual(close.first?.name, "Banana dried")

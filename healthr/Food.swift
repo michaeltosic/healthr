@@ -31,7 +31,8 @@ enum FoodCredit {
     static let barcodes = "Product data from Open Food Facts, under the Open Database License (ODbL)."
 }
 
-/// The word lists and close matches that the app and the home store share, so that both count a plate alike.
+/// The word lists and close matches. The home store reads them too, so that both count a plate alike,
+/// except for `cuts` and `questions`, which only the app reads.
 struct FoodRules: Decodable {
     struct Option: Decodable {
         var name: String
@@ -44,6 +45,10 @@ struct FoodRules: Decodable {
     var synonyms: [String: String]
     /// Words for the cut or shape, which do not change what the food is.
     var parts: Set<String>
+    /// Words for how a food was cut. They never name it.
+    var cuts: Set<String>
+    /// Names that mean too many foods to count any: the person is asked, with these rows as answers.
+    var questions: [String: [String]]
     /// Plain words whose everyday meaning is not the plainest row of the table: people who say
     /// "rice" or "egg" ate it cooked, and "milk" or "butter" is one particular row among many.
     var defaults: [String: String]
@@ -106,6 +111,8 @@ enum FoodMatch: Equatable {
 struct FoodTable {
     private static let defaults = Dictionary(uniqueKeysWithValues: FoodRules.shared.defaults.map { (key($0.key), $0.value) })
 
+    private static let questions = Dictionary(uniqueKeysWithValues: FoodRules.shared.questions.map { (key($0.key), $0.value) })
+
     private struct Row {
         var food: FoodFacts
         var words: [(text: String, aside: Bool)]
@@ -163,15 +170,34 @@ struct FoodTable {
         full.sort { ($0.cost, $0.row.food.name.count, $0.row.food.id) < ($1.cost, $1.row.food.name.count, $1.row.food.id) }
         partial.sort { (-$0.hits, $0.cost, $0.row.food.id) < (-$1.hits, $1.cost, $1.row.food.id) }
 
-        let remembered = memory.choice(for: words).flatMap { id in
-            food(id: id) ?? known.first { $0.id == id }
+        // The name as said, then without its cut words. What the person taught wins over anything built in.
+        let uncut = query.subtracting(FoodRules.shared.cuts)
+        let short = uncut.count < query.count && !uncut.isEmpty ? uncut : nil
+        let names = [words] + (short.map { [$0.joined(separator: " ")] } ?? [])
+        let remembered = names.lazy.compactMap { memory.choice(for: $0) }
+            .compactMap { id in food(id: id) ?? known.first { $0.id == id } }.first
+        let builtIn = names.lazy.map(Self.key).first { Self.defaults[$0] != nil || Self.questions[$0] != nil }
+        if remembered == nil, let choices = builtIn.flatMap({ Self.questions[$0] }) {
+            return .unknown(suggestions: choices.compactMap { food(id: $0) })
         }
+        // A row that lists the cut word in brackets, such as "(stock cubes, powder)", means that very form.
+        let listed = full.first?.row.words.contains { $0.aside && FoodRules.shared.cuts.contains($0.text) } ?? false
         let best = remembered
-            ?? Self.defaults[Self.key(words)].flatMap { food(id: $0) }
+            ?? builtIn.flatMap { Self.defaults[$0] }.flatMap { food(id: $0) }
+            ?? (listed ? nil : short.flatMap(plain))
             ?? full.first?.row.food
         let others = (full.map(\.row.food) + partial.map(\.row.food)).filter { $0.id != best?.id }
         guard let best else { return .unknown(suggestions: Array(others.prefix(3))) }
         return .found(best, close: Array(others.prefix(3)))
+    }
+
+    /// The best row for `query` only if it has no unsaid word that names something, such as "fat" or
+    /// "souffle"; otherwise dropping a cut word would turn a question into a wrong food.
+    private func plain(_ query: Set<String>) -> FoodFacts? {
+        rows.lazy.filter { query.isSubset(of: $0.words.map(\.text)) && !query.isDisjoint(with: $0.head) }
+            .map { (cost: Self.cost($0, query: query), food: $0.food) }
+            .filter { $0.cost < 4 }
+            .min { ($0.cost, $0.food.name.count, $0.food.id) < ($1.cost, $1.food.name.count, $1.food.id) }?.food
     }
 
     /// The same key for "Bananas", "a banana" and "banana".
