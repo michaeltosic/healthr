@@ -89,6 +89,16 @@ final class BlockTests: XCTestCase {
         ] { XCTAssertFalse(try shape(bad).isValid, bad) }
     }
 
+    /// The task "Show whole labels in the small Pareto widget": no weekday is cut off, also at larger text sizes.
+    /// The widths are those of "Wed" and "May" in the labels' font, beside the room inside a widget.
+    func testBarLabelsTakeAsManyLinesAsTheyNeed() {
+        XCTAssertEqual(labelLines(7, widest: 23.3, in: 126), 2, "small widget, default text")
+        XCTAssertEqual(labelLines(7, widest: 27.1, in: 109), 2, "smallest widget, largest text")
+        XCTAssertEqual(labelLines(7, widest: 27.1, in: 306), 1, "medium widget, largest text")
+        XCTAssertEqual(labelLines(12, widest: 25.1, in: 126), 3, "a year of months")
+        XCTAssertEqual(labelLines(1, widest: 23.3, in: 126), 1, "one bar")
+    }
+
     func testARemovedGoalBandStaysRemovedUntilUndone() {
         var store = LocalStore()
         store.update { $0.editHome { $0.removeAll { $0.isGoal } } }
