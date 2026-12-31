@@ -328,6 +328,7 @@ struct HomeFrame: View {
             HStack(spacing: 4) {
                 Button { open(.profile) } label: { HostFace(choice: meals.host.choice) }.accessibilityLabel("Open profile")
                 TextField(current == .meal ? (meal.selected == nil ? "Add or correct" : "What is it instead?")
+                          : current == .chats && meals.profile.canReply ? "Reply to this chat"
                           : meals.host.choice.none ? "Tell me what you ate" : "Ask or tell \(meals.host.name)", text: $words)
                     .submitLabel(.send)
                     .onSubmit(send)
@@ -372,13 +373,16 @@ struct HomeFrame: View {
     private func close() {
         if current == .meal { meal.save() }
         if current == .goal { useOwnGoal() }
+        if current == .chats { meals.profile.close() }
         flow.close()
     }
     private func send() {
         let sentence = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sentence.isEmpty else { return }
         speech.end()
-        if current == .meal {
+        if current == .chats && meals.profile.canReply {
+            Task { if await meals.profile.reply(sentence), words.trimmingCharacters(in: .whitespacesAndNewlines) == sentence { words = "" } }
+        } else if current == .meal {
             Task { if await meal.say(sentence), words.trimmingCharacters(in: .whitespacesAndNewlines) == sentence { words = "" } }
         } else if let draft = GoalDraft(GoalRules.read(sentence, current: todaysGoal, asking: current == .goal), words: sentence) {
             words = ""
@@ -390,7 +394,7 @@ struct HomeFrame: View {
             if current != .parts { open(.parts) }
         } else if isForHost(sentence) {
             words = ""
-            if current != .answer && current != .chats { open(.answer) }
+            if current != .answer { open(.answer) }
             if let id = meals.host.answer(sentence) { show(.draft(id)) }
         } else if let id = meals.add(words: sentence) {
             words = ""
@@ -515,10 +519,10 @@ struct HomeFrame: View {
                     cardBody(card)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.bottom)
             }
-            #if targetEnvironment(simulator)
-            // For pictures of the foot of a card, which checks without touch cannot scroll to.
-            .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-card-bottom") ? .bottom : .top)
-            #endif
+            // An opened chat starts at its newest words.
+            .defaultScrollAnchor(card == .chats && meals.profile.opened != nil ? .bottom : cardAnchor)
+            // A short chat still starts under the tabs.
+            .defaultScrollAnchor(.top, for: .alignment)
             // A new answer on the goal card shows from the top; a stepper press must not scroll.
             .id(card == .goal ? goalAnswers : 0)
             Divider()
@@ -545,7 +549,7 @@ struct HomeFrame: View {
             cameraCard
         case .meal:
             MealCard(session: meal, opened: show, done: finishMeal)
-        case .answer, .chats:
+        case .answer:
             AnswerCard(meals: meals, accent: accent, figures: figures, openDraft: { show(.draft($0)) }, logAsFood: logAsFood)
         case .number:
             if let shownBy { Text("Added by \(shownBy)").font(.caption).foregroundStyle(.secondary) }
@@ -578,7 +582,11 @@ struct HomeFrame: View {
             PartsCard(note: partsNote, figures: figures) { shape in editHome { $0.append(Block(shape: shape)) } }
         case .health:
             HealthCard(health: health, connected: !meals.demo)
+        case .chats:
+            profileTabs
+            HostChats(meals: meals, accent: accent, background: background)
         case .profile:
+            profileTabs
             HStack {
                 HostFace(choice: meals.host.choice)
                 Text(meals.host.choice.none ? "No host" : meals.host.name).font(.system(size: headlineSize, weight: .light))
@@ -591,9 +599,8 @@ struct HomeFrame: View {
             Button("Your Hermes") { open(.hermes) }
             Button("Apple Health") { open(.health) }
             Button("Your store") { open(.store) }
-            Button("Chat") { open(.chats) }
-            Text("Model, routines and skills")
             Button("Credits and privacy") { open(.about) }
+            HostProfileSections(meals: meals)
             AgentsSection(meals: meals)
         case .about:
             AboutCard()
@@ -621,6 +628,20 @@ struct HomeFrame: View {
                 .task { placed = await WidgetFeed.placed() }
             }
         }
+    }
+
+    /// Profile and Chats are one card, so switching keeps what was under it.
+    private var profileTabs: some View {
+        Picker("Show", selection: Binding(
+            get: { current ?? .profile },
+            set: { tab in
+                meals.profile.close()
+                flow.close()
+                open(tab)
+            })) {
+            Text("Profile").tag(DemoCard.profile)
+            Text("Chats").tag(DemoCard.chats)
+        }.pickerStyle(.segmented)
     }
 
     @ViewBuilder private var cameraCard: some View {
@@ -682,6 +703,14 @@ struct HomeFrame: View {
         }.frame(height: 160).accessibilityLabel("Illustration of a sample meal")
     }
 
+    private var cardAnchor: UnitPoint {
+        #if targetEnvironment(simulator)
+        // For pictures of the foot of a card, which checks without touch cannot scroll to.
+        if ProcessInfo.processInfo.arguments.contains("-card-bottom") { return .bottom }
+        #endif
+        return .top
+    }
+
     private func cardTitle(_ card: DemoCard) -> String {
         switch card {
         case .number: return shown.title
@@ -689,7 +718,7 @@ struct HomeFrame: View {
         case .parts: return "Parts"
         case .health: return "Apple Health"
         case .about: return "Credits and privacy"
-        case .answer, .chats: return "Chat"
+        case .answer: return "Chat"
         default: return card.rawValue.capitalized
         }
     }
@@ -706,7 +735,7 @@ struct HomeFrame: View {
     private func action(_ card: DemoCard) {
         switch card {
         case .camera: if !meals.demo && !Camera.available { close() } else { grab() }
-        case .profile: open(.chats)
+        case .profile: open(.answer)
         case .goal: setGoal()
         case .hermes:
             if meals.connected { close() } else { connect() }

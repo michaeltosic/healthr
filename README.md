@@ -70,6 +70,12 @@ Under the profile, **Your Hermes** takes the address and API key of a running He
 
 The same host answers questions typed or spoken in the field, in one conversation that is written out as it arrives. It can offer to correct a meal, add one you missed, suggest something to eat or put a block on Home, and it proposes a split for a goal sentence. It changes nothing itself: the app checks each offer, shows it as a card and applies it only when you say yes, and a change to a meal, a block or a goal can be undone. An offer that does not fit the checked form is refused. None of this needs a home store.
 
+The host's face in the field opens its profile, with **Profile** and **Chats**. Both need a Hermes; the app was checked against Hermes 1.0.8, and a part an older or other host does not serve is left out.
+
+- **Profile**: pick the model that answers in the app, from the host's own list. The profile's default stays, and meals are still read with it. Its routines show their last and next run, and you can pause, resume or run one now. Its skills and tools are listed. Memory, the character file, keys, new routines and skill installs stay in Hermes.
+- **Chats**: the profile's latest sessions, read from Hermes when opened and not kept on the device. Hermes does not say which chats are yours, so the app shows its own, those typed in the terminal or desktop app on the Hermes computer, and Telegram chats under the user ID you enter. Chats that several people write in are left out. A reply to a chat of the terminal, desktop app or Telegram goes into a new chat that starts with a copy of the earlier messages; the original stays as it was.
+- The app calls only the Hermes routes listed in [`healthr/Profile.swift`](healthr/Profile.swift).
+
 Any server with the OpenAI chat interface (`/v1/chat/completions`) that takes pictures can stand in for Hermes. Under the profile you can give the host a name and a color, or choose **No host**: the app then logs, counts and draws, and sends nothing to it.
 
 ## Your own store

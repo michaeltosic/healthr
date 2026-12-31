@@ -94,6 +94,7 @@ final class Meals {
     private let support: URL
     private let chatBook: ChatBook
     private(set) var host: HostChat!
+    private(set) var profile: HostProfile!
     private let saved: () throws -> (address: URL, key: String)?
     private let savedStore: () throws -> StoreLink?
     private let client: StoreClient
@@ -126,6 +127,7 @@ final class Meals {
         self.reach = reach
         chatBook = ChatBook(file: support.appendingPathComponent("chats.json"))
         host = HostChat(meals: self, support: support)
+        profile = HostProfile(meals: self)
         loadKey()
         loadStoreKey()
         if locked { problem = Self.lockedProblem }
@@ -452,6 +454,7 @@ final class Meals {
             locked = false
             try openQueue()
             host.forget(model: model)
+            profile.clear()
             return true
         } catch {
             problem = error.localizedDescription
@@ -465,6 +468,7 @@ final class Meals {
             // Nothing more goes to a Hermes the person has left.
             pass?.cancel()
             host.forget(model: nil)
+            profile.clear()
             reader = nil
             locked = false
             problem = nil
@@ -508,7 +512,9 @@ final class Meals {
     /// a person's own meal.
     var hostReader: HermesReader? {
         if host.choice.none || locked { return nil }
-        return reader ?? (demo ? demoHost.reader(language: language) : nil)
+        var chosen = reader ?? (demo ? demoHost.reader(language: language) : nil)
+        chosen?.picked = host.choice.picked
+        return chosen
     }
 
     private func loadStoreKey() {

@@ -8,6 +8,10 @@ struct HostChoice: Codable, Equatable {
     var none = false
     /// The model name a connected host listed; a Hermes takes any.
     var model: String?
+    /// Nil answers with the profile's default.
+    var picked: ModelChoice?
+    /// The person's user ID in Telegram, by which their chats there are told apart.
+    var telegram: String?
 }
 
 /// Something a host offers. Nothing of it happens until the person says yes.
@@ -265,14 +269,17 @@ extension HermesReader {
     /// `session` itself and ignores `history`, which is for hosts that keep none.
     func talk(session: String, system: String, history: [HostTurn], words: String,
               update: @escaping @Sendable (String) async -> Void) async throws -> String {
-        var request = request("POST", "v1/chat/completions")
+        var request = request(.completions)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(session, forHTTPHeaderField: "X-Hermes-Session-Id")
         let earlier = history.map { ["role": $0.you ? "user" : "assistant", "content": $0.text] }
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": model, "stream": true,
+        var body: [String: Any] = [
+            "model": picked?.model ?? model, "stream": true,
             "messages": [["role": "system", "content": system]] + earlier + [["role": "user", "content": words]],
-        ] as [String: Any])
+        ]
+        // Hermes takes a model from a request only together with its provider.
+        if let picked { body["provider"] = picked.provider }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let heard = Heard(), lines = lines, limit = timeLimit, sent = request
         return try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask {
@@ -388,6 +395,8 @@ final class HostChat {
     func forget(model: String?) {
         stop()
         choice.model = model
+        // Another Hermes has another list.
+        choice.picked = nil
         choose(choice)
         hidden = [:]
         problem = nil
