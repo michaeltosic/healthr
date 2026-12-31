@@ -110,6 +110,17 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(meals.host.problem, "That meal has changed since, so nothing was changed.")
     }
 
+    /// Bug: two local models copied a card shape from the app's instructions without the "card" key
+    /// around it, and every offer was refused.
+    func testACardSentWithoutItsWrapperIsStillOfferedAndNothingChangesYet() async throws {
+        let bare = #"{"kind":"correct","meal":1,"foods":[{"name":"chicken breast","grams":150},{"name":"rice","grams":250}],"why":"You said so."}"#
+        let meals = try connected(MadeUpHost([.answer("Here it is. " + bare)]))
+        await ask("My rice was 250 g.", meals)
+        XCTAssertEqual(meals.host.talk.card?.after?.items.map(\.grams), [150, 250])
+        XCTAssertNil(meals.host.problem)
+        XCTAssertEqual(try grams(meals), [150, 180])
+    }
+
     func testABadDraftIsRefusedWholeAndNothingIsLogged() async throws {
         let bad = [
             #"{"card":{"kind":"meal","foods":[{"name":"cake","grams":-90}],"why":"A guess."}}"#,
