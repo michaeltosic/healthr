@@ -119,43 +119,45 @@ extension View {
 }
 
 /// The reminder that is due, on Home above the field.
-struct ReminderCard: View {
+struct ReminderCard<Other: View>: View {
     let meals: Meals
     let accent: Color
+    /// Shown while no reminder is, so that one card shows at a time.
+    @ViewBuilder var other: () -> Other
     @AppStorage(Reminders.switchKey) private var on = false
     @AppStorage(Reminders.notNowKey) private var notNow = ""
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        if on {
-            if Reminders.shared.denied {
+        // The clock alone makes a reminder due, so the card looks again each minute.
+        TimelineView(.everyMinute) { context in
+            if on, let due = meals.store?.snapshot.reminders(now: context.date, notNow: Reminders.ids(notNow))
+                .first(where: { $0.fire <= context.date }) {
+                card {
+                    Text(due.title(at: context.date)).font(.headline)
+                    Text(due.body)
+                    HStack {
+                        Button { GrabRequest.shared.pending = true } label: {
+                            Text("Grab").fontWeight(.semibold).foregroundStyle(.black)
+                                .padding(.horizontal, 24).frame(minHeight: 44)
+                                .background(accent, in: Capsule())
+                        }.buttonStyle(.plain)
+                        Button("Not now") { Task { await Reminders.shared.notNow(due.id) } }
+                            .padding(.horizontal).frame(minHeight: 44)
+                    }
+                }
+            } else if on && Reminders.shared.denied && meals.store?.snapshot.agentCard == nil {
+                // The notice stays for as long as iOS refuses, so it waits for the cards.
                 card {
                     Text("Reminders cannot be sent: notifications are off for healthr in iOS Settings.")
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                     }.frame(minHeight: 44)
                 }
+            } else {
+                other()
             }
-            // The clock alone makes a reminder due, so the card looks again each minute.
-            TimelineView(.everyMinute) { context in
-                if let due = meals.store?.snapshot.reminders(now: context.date, notNow: Reminders.ids(notNow))
-                    .first(where: { $0.fire <= context.date }) {
-                    card {
-                        Text(due.title(at: context.date)).font(.headline)
-                        Text(due.body)
-                        HStack {
-                            Button { GrabRequest.shared.pending = true } label: {
-                                Text("Grab").fontWeight(.semibold).foregroundStyle(.black)
-                                    .padding(.horizontal, 24).frame(minHeight: 44)
-                                    .background(accent, in: Capsule())
-                            }.buttonStyle(.plain)
-                            Button("Not now") { Task { await Reminders.shared.notNow(due.id) } }
-                                .padding(.horizontal).frame(minHeight: 44)
-                        }
-                    }
-                }
-            }.fixedSize(horizontal: false, vertical: true)
-        }
+        }.fixedSize(horizontal: false, vertical: true)
     }
 
     private func card(@ViewBuilder content: () -> some View) -> some View {

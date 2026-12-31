@@ -58,7 +58,7 @@ Under the profile, **Your Hermes** takes the address and API key of a running He
 
 ## Your own store
 
-`store/` holds a small server (FastAPI and SQLite) that keeps a second copy of the diary: meals, goals, cards, blocks and usual amounts. It never gets a photo, holds no model address and calls no other service. Of the health numbers it gets only the ones switched on under Apple Health, one record a day for today and the 28 days before; a day older than that keeps what it was last sent, even after a meal of that day is removed or a number is switched off.
+`store/` holds a small server (FastAPI and SQLite) that keeps a second copy of the diary: meals, goals, cards, blocks and usual amounts, and lets agents you name work with it. It never gets a photo, holds no model address and calls nothing but the wake address you give an agent. Of the health numbers it gets only the ones switched on under Apple Health, one record a day for today and the 28 days before; a day older than that keeps what it was last sent, even after a meal of that day is removed or a number is switched off.
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r store/requirements.txt
@@ -69,9 +69,20 @@ python3 -m venv .venv && .venv/bin/pip install -r store/requirements.txt
 - Open the printed link on the iPhone or iPad and confirm. Its code works once, within 15 minutes.
 - The store listens on its own computer only. For a phone, put HTTPS in front of it, or reach it over Tailscale by the name that ends in `ts.net`.
 - The app sends what changed after each change, and each minute while it is open. Offline changes wait in the diary file.
-- A new phone that opens a link gets the diary back, without photos. A phone that already has meals keeps them, and both sets are merged. Changes made on one phone afterwards do not appear on another.
+- A new phone that opens a link gets the diary back, without photos. A phone that already has meals keeps them, and both sets are merged. Each app then takes in what changed, on another phone or by an agent.
 - The store keeps a removed meal's data for 30 days, then deletes it from its database. Backups you make of that folder are yours to expire.
-- `keys` lists the connected phones and `revoke <number>` switches one off. The data folder is `~/.healthr-store`, or set `--data`.
+- `keys` lists the connected phones and agents and `revoke <number>` switches one off. The data folder is `~/.healthr-store`, or set `--data`.
+
+Which write wins: every record has a version, and a phone sends the version it last saw. A phone's write beats anything agents wrote since. It loses to what another phone wrote since. A removed record comes back only from the phone that removed it or saw the removal, and its id is kept after its content is deleted, so that an old copy of the app cannot bring it back. An app from before versions can add to a newer store and change what it wrote last or what only agents wrote; what another phone wrote last is refused.
+
+### Agents
+
+Any agent can read your meals and work with them, each with a key of its own. In the app, open the profile and, under Agents, add one. Its key is shown once and the store keeps only a fingerprint of it. `.venv/bin/python store/healthr_store.py agent <name>` does the same on the store's computer.
+
+- Give the agent the store's address and its key. It reads `GET /v1/agent/guide`, or the resource `healthr://guide` over MCP (streamable HTTP at `/mcp`), which lists every tool with a worked example.
+- It can read days and changes, add and correct meals, comment, put up one card with a question or a result, offer, change and remove blocks on Home, and undo its own changes. Each has a switch: Read, Comment, Correct, Add blocks and Apple Health numbers, which starts off. There are no photos to give it: they stay on your phone.
+- Every change carries the agent's name and can be undone for 30 days, under What agents did. A meal you corrected, an agent changes only after you answer Yes to a card that shows that exact change. A new agent key works at once; switching Connected off refuses it at once, and on again lets the same key back in.
+- With a wake address (https, or a program on the store's own computer), the agent gets a signed request with no content when something new happens. The guide says how to check the signature.
 
 Keys, one-time codes, the request size guard and undo follow [Katori](licenses/Katori-MIT.txt) by OpenVibes (MIT).
 

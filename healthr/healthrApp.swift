@@ -48,6 +48,8 @@ struct HomeFrame: View {
     @State private var health = Health.shared
     @State private var shown = Metric.protein
     @State private var numberFace = "today"
+    /// The agent that offered the block the number card was opened from.
+    @State private var shownBy: String?
     @State private var selectedBlock: UUID?
     @ScaledMetric(relativeTo: .largeTitle) private var headlineSize = 32.0
     @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 54.0
@@ -112,6 +114,7 @@ struct HomeFrame: View {
                 }
                 #endif
                 let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("-open-meal"), let entry = meals.store?.snapshot.entries.last { show(.logged(entry.id)) }
                 if let index = arguments.firstIndex(of: "-demo-words"), arguments.indices.contains(index + 1) {
                     words = arguments[index + 1]
                     send()
@@ -214,7 +217,7 @@ struct HomeFrame: View {
                 NumberBlocks(figures: figures, selected: current == .blocks ? selectedBlock : nil) { block in
                     if current == .blocks { selectedBlock = block.id; return }
                     guard let metric = block.number.flatMap(Metric.init(rawValue:)) else { return }
-                    showNumber(metric, block.face)
+                    showNumber(metric, block.face, by: block.by)
                 }.id("blocks")
                 if meals.lastLog != nil {
                     Button("Undo last log", action: meals.undoLog).frame(minHeight: 44)
@@ -264,7 +267,7 @@ struct HomeFrame: View {
 
     private var dock: some View {
         VStack(spacing: 0) {
-            if flow.stack.isEmpty { ReminderCard(meals: meals, accent: accent) }
+            if flow.stack.isEmpty { ReminderCard(meals: meals, accent: accent) { AgentCard(meals: meals, accent: accent) } }
             field
         }.background(background)
     }
@@ -342,7 +345,8 @@ struct HomeFrame: View {
                 real: !meals.demo, countsFrom: meals.demo ? nil : health.countsFrom)
     }
 
-    private func showNumber(_ metric: Metric, _ face: String) {
+    private func showNumber(_ metric: Metric, _ face: String, by maker: String? = nil) {
+        shownBy = maker
         shown = metric
         numberFace = face
         open(.number)
@@ -402,6 +406,10 @@ struct HomeFrame: View {
                     cardBody(card)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.bottom)
             }
+            #if targetEnvironment(simulator)
+            // For pictures of the foot of a card, which checks without touch cannot scroll to.
+            .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-card-bottom") ? .bottom : .top)
+            #endif
             // A new answer on the goal card shows from the top; a stepper press must not scroll.
             .id(card == .goal ? goalAnswers : 0)
             Divider()
@@ -433,6 +441,7 @@ struct HomeFrame: View {
             Text("This is an offline demo. Pip is a made-up host.").font(.system(size: 22, weight: .light))
             Button("Open a number") { showNumber(.protein, "today") }
         case .number:
+            if let shownBy { Text("Added by \(shownBy)").font(.caption).foregroundStyle(.secondary) }
             NumberCard(metric: shown, face: numberFace, figures: figures,
                        turnOn: { kind in Task { await health.turnOn(kind) } },
                        setGoal: { value, gain in
@@ -456,8 +465,9 @@ struct HomeFrame: View {
             Button("Apple Health") { open(.health) }
             Button("Your store") { open(.store) }
             Button("Chats") { open(.chats) }
-            Text("Model, rights, routines and skills")
+            Text("Model, routines and skills")
             Button("Credits and privacy") { open(.about) }
+            AgentsSection(meals: meals)
         case .about:
             AboutCard()
         case .hermes:
@@ -471,7 +481,7 @@ struct HomeFrame: View {
             DiaryTransfer(meals: meals)
         case .goal:
             GoalCard(goal: meals.store?.snapshot.goal(on: Date()), eaten: eatenToday, draft: $goalDraft,
-                     insight: meals.store?.snapshot.cards.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
+                     insight: meals.store?.snapshot.cards.filter { $0.by == nil }.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
         }
     }
 

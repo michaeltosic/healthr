@@ -30,7 +30,8 @@ class StoreTests(unittest.TestCase):
         return self.client.post("/v1/records", json={"records": list(records)}, headers=key or self.phone)
 
     def held(self):
-        return self.client.get("/v1/records", headers=self.phone).json()["records"]
+        records = self.client.get("/v1/records", headers=self.phone).json()["records"]
+        return [{name: record[name] for name in ("kind", "id", "data")} for record in records]
 
     def bytes_on_disk(self):
         return b"".join(file.read_bytes() for file in self.store.file.parent.iterdir())
@@ -38,7 +39,7 @@ class StoreTests(unittest.TestCase):
     def test_a_repeated_send_adds_nothing_and_keeps_the_order(self):
         first, second = meal(str(uuid.uuid4()), "oat porridge"), meal(str(uuid.uuid4()), "lentil soup")
         self.send(first, second)
-        self.assertEqual(self.send(first, second).json(), {"changes": []})
+        self.assertEqual(self.send(first, second).json()["changes"], [])
         first["data"]["words"] = "oat porridge with banana"
         self.send(first)
         self.assertEqual(self.held(), [first, second])

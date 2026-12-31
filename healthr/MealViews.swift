@@ -241,6 +241,13 @@ struct MealCard: View {
         if let entry = session.entry {
             Text(entry.time, format: .dateTime.weekday().day().month().hour().minute())
                 .font(.caption).foregroundStyle(.secondary)
+            if let by = entry.meal?.first?.by { Text("Added by \(by)").font(.caption).foregroundStyle(.secondary) }
+            ForEach(meals.store?.snapshot.comments(on: entry.id) ?? []) { comment in
+                VStack(alignment: .leading) {
+                    Text(comment.by ?? "An agent").font(.caption).foregroundStyle(.secondary)
+                    Text(comment.words ?? "")
+                }.accessibilityElement(children: .combine)
+            }
             if session.again != nil {
                 Button("Undo logging it again") { if session.undoLogAgain() { done() } }.frame(minHeight: 44)
             }
@@ -473,7 +480,7 @@ struct MealCard: View {
             Text("Changes").font(.subheadline)
             ForEach(Array(zip(versions, versions.dropFirst()).enumerated()), id: \.offset) { _, pair in
                 VStack(alignment: .leading) {
-                    Text("\(pair.1.makerID == Meals.person ? "You" : "An agent") · \(pair.1.time.formatted(.dateTime.day().month().hour().minute()))")
+                    Text("\(pair.1.makerID == Meals.person ? "You" : pair.1.by ?? "An agent") · \(pair.1.time.formatted(.dateTime.day().month().hour().minute()))")
                         .font(.caption).foregroundStyle(.secondary)
                     Text(Plate.changes(from: pair.0.plate, to: pair.1.plate).joined(separator: "\n")).font(.callout)
                 }
