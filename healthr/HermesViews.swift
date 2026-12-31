@@ -242,7 +242,7 @@ final class Meals {
     func photo(_ id: UUID) -> URL { photos.appendingPathComponent(id.uuidString + ".jpg") }
 
     /// Writes meals, goals, Home's blocks and every meal photo into one file. Drafts that are not
-    /// logged, settings and the Hermes key stay here.
+    /// logged, settings and the keys stay here.
     func exportDiary(to file: URL) -> Bool {
         problem = nil
         guard let diary = store?.snapshot else {
@@ -609,7 +609,7 @@ enum DiaryFileError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unreadable: "This file is not a healthr diary, or it is incomplete. Nothing was changed."
-        case .needsHermes: "This diary was kept with a Hermes. Connect yours first, then import it."
+        case .needsHermes: "This diary was kept with a Hermes or a home store. Connect yours first, then import it."
         case .demo: "This file holds the demo’s invented diary, so it was not put into yours."
         }
     }

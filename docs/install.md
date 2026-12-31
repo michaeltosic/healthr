@@ -38,4 +38,4 @@ The Apple Developer Program costs 99 USD a year. The steps above are the same wi
 
 ## Keep your diary
 
-Installing again over the app keeps your diary. Deleting the app deletes it. Before you delete the app, change its identifier or move to another device, open Diary and tap Export diary, and in the new copy tap Import diary. A diary kept with a Hermes is imported after you connect your Hermes. Drafts you have not logged, settings, Apple Health switches and the Hermes key are not in the file.
+Installing again over the app keeps your diary. Deleting the app deletes it. Before you delete the app, change its identifier or move to another device, open Diary and tap Export diary, and in the new copy tap Import diary. A diary kept with a Hermes or a home store is imported after you connect yours. Drafts you have not logged, settings, Apple Health switches and the keys are not in the file.

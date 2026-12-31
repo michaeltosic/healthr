@@ -14,7 +14,7 @@ To build it and put it on your own iPhone or iPad, follow [Install healthr from 
 
 ## Moving your diary
 
-Under Diary, **Export diary** writes meals, goals, Home’s blocks and meal photos into one file, and **Import diary** reads it into another copy of the app. Importing replaces the diary there and can be undone until the next change. A diary kept with a Hermes goes only into a copy connected to a Hermes, and the demo's invented diary only into a demo. The file is not encrypted. Unlogged drafts, settings and the Hermes key are not in it.
+Under Diary, **Export diary** writes meals, goals, Home’s blocks and meal photos into one file, and **Import diary** reads it into another copy of the app. Importing replaces the diary there and can be undone until the next change. A diary kept with a Hermes or a home store goes only into a copy connected to one, and the demo's invented diary only into a demo. The file is not encrypted. Unlogged drafts, settings and the keys are not in it.
 
 ## Your goal
 

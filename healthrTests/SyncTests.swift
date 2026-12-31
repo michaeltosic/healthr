@@ -271,9 +271,15 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(meals.demo)
         XCTAssertFalse(try XCTUnwrap(meals.store).snapshot.entries.isEmpty)
         await meals.sync()
+        let invented = folder()
+        XCTAssertTrue(meals.exportDiary(to: invented))
         try meals.adopt(link)
         await meals.sync()
         XCTAssertFalse(meals.demo)
+        // A store alone makes the diary the person's own, so the demo's file must not get in through an import.
+        XCTAssertFalse(meals.importDiary(from: invented))
+        XCTAssertEqual(meals.problem, DiaryFileError.demo.errorDescription)
+        await meals.sync()
         let written = await shelf.written
         XCTAssertEqual(written.count, 0)
 
