@@ -117,14 +117,20 @@ actor MadeUpHost {
         let messages = sent?["messages"] as? [[String: Any]] ?? []
         let system = messages.first?["content"] as? String ?? ""
         let words = (messages.last?["content"] as? String ?? "").lowercased()
+        // Today's goal line ends this way; a meal's own line does not.
+        let leftOut = system.range(of: #"\d+ foods? not counted(?= today)"#, options: .regularExpression).map { system[$0] }
+        let asking = leftOut.map {
+            #"{"card":{"kind":"suggest","title":"What was left out today?","why":"\#($0). Tell me first, then I can judge your day."}}"#
+        }
         if system.contains("This is a check-in") {
-            return #"{"card":{"kind":"suggest","title":"Skyr with raspberries next?","why":"You are short on protein today.","foods":[{"name":"skyr","grams":250},{"name":"raspberries","grams":50}]}}"#
+            return asking ?? #"{"card":{"kind":"suggest","title":"Skyr with raspberries next?","why":"You are short on protein today.","foods":[{"name":"skyr","grams":250},{"name":"raspberries","grams":50}]}}"#
         }
         if system.contains("You are ") {
             if Spoken.asksForBlock(words) { return block(words) }
             if words.range(of: "weight|muscle|goal|calories a day", options: .regularExpression) != nil {
                 return #"I would hold the energy a little lower and keep protein high. {"goal":{"kcal":1850,"protein":130,"carbs":190,"fat":60}}"#
             }
+            if let leftOut, let asking { return "I cannot judge today yet: \(leftOut). What was left out? \(asking)" }
             return #"Protein is what you are short of today. Breakfast gave you little of it. {"followups":["What should I eat?","Show my protein trend"],"card":{"kind":"suggest","title":"Skyr with raspberries?","why":"About 25 g of protein.","foods":[{"name":"skyr","grams":250},{"name":"raspberries","grams":50}]}}"#
         }
         // A photo gets the foods of the bundled sample, a sentence a small breakfast.
