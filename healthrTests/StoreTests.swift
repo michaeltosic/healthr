@@ -150,4 +150,61 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(store.undo(at: written))
         XCTAssertEqual(store.snapshot, Snapshot())
     }
+
+    // The ask: one file with entries, goals and photos, so a diary can move between copies of the app.
+    func testAnExportedDiaryReadsIntoAFreshCopyAndTheImportCanBeUndone() throws {
+        let old = Meals(support: folder()) { nil }
+        let queue = try XCTUnwrap(old.queue)
+        try queue.add(photo: try samplePhoto)
+        let meal = try XCTUnwrap(queue.readings.last)
+        XCTAssertTrue(old.log(meal, try plate(80)))
+        XCTAssertNotNil(old.setGoal(Macros(kcal: 1750, protein: 120, carbs: 200, fat: 52)))
+        let file = folder()
+        XCTAssertTrue(old.exportDiary(to: file))
+
+        let fresh = Meals(support: folder()) { nil }
+        let before = try XCTUnwrap(fresh.store?.snapshot)
+        XCTAssertNotEqual(before, old.store?.snapshot)
+        XCTAssertTrue(fresh.importDiary(from: file))
+        XCTAssertEqual(fresh.store?.snapshot, old.store?.snapshot)
+        XCTAssertEqual(try Data(contentsOf: fresh.photo(meal.id)), try Data(contentsOf: old.photo(meal.id)))
+
+        fresh.undoImport()
+        XCTAssertEqual(fresh.store?.snapshot, before)
+    }
+
+    // An import replaces a diary, so a file that is cut short, is something else, or belongs to the
+    // other kind of diary must change nothing.
+    func testAFileThatIsNotThisKindOfDiaryChangesNothing() throws {
+        let old = Meals(support: folder()) { nil }
+        let queue = try XCTUnwrap(old.queue)
+        try queue.add(photo: try samplePhoto)
+        XCTAssertTrue(old.log(try XCTUnwrap(queue.readings.last), try plate(80)))
+        let file = folder()
+        XCTAssertTrue(old.exportDiary(to: file))
+        let whole = try Data(contentsOf: file)
+        let header = try XCTUnwrap(whole.split(separator: UInt8(ascii: "\n")).first)
+
+        let fresh = Meals(support: folder()) { nil }
+        let before = try XCTUnwrap(fresh.store?.snapshot)
+        for bad in [Data(header), whole.dropLast(100), Data("not a diary".utf8), Data()] {
+            let broken = folder()
+            try bad.write(to: broken)
+            XCTAssertFalse(fresh.importDiary(from: broken))
+            XCTAssertEqual(fresh.problem, DiaryFileError.unreadable.errorDescription)
+            XCTAssertEqual(fresh.store?.snapshot, before)
+        }
+
+        // The demo's invented meals stay out of the person's own diary.
+        let own = Meals(support: folder()) { (URL(string: "made-up://host")!, "made-up") }
+        XCTAssertFalse(own.importDiary(from: file))
+        XCTAssertEqual(own.problem, DiaryFileError.demo.errorDescription)
+        XCTAssertEqual(own.store?.snapshot, Snapshot())
+
+        let ownFile = folder()
+        XCTAssertTrue(own.exportDiary(to: ownFile))
+        XCTAssertFalse(fresh.importDiary(from: ownFile))
+        XCTAssertEqual(fresh.problem, DiaryFileError.needsHermes.errorDescription)
+        XCTAssertEqual(fresh.store?.snapshot, before)
+    }
 }

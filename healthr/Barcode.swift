@@ -55,7 +55,8 @@ actor ProductLookup {
         address.path = "/api/v3.4/product/\(barcode).json"
         address.queryItems = [URLQueryItem(name: "fields", value: "code,product_name,product_name_en,nutriments")]
         var request = URLRequest(url: address.url!)
-        request.setValue("healthr/1.0", forHTTPHeaderField: "User-Agent")
+        // Open Food Facts asks for a contact, which is the public repository and never a person's address.
+        request.setValue("healthr/1.0 (https://github.com/michaeltosic/healthr)", forHTTPHeaderField: "User-Agent")
         let (data, status) = try await send(request)
 
         if status == 404 { return nil }

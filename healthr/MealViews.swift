@@ -687,3 +687,104 @@ struct DiaryList: View {
         }.buttonStyle(.plain)
     }
 }
+
+/// Moves the diary between copies of the app as one file.
+struct DiaryTransfer: View {
+    let meals: Meals
+    @State private var exported: URL?
+    @State private var exporting = false
+    @State private var picking = false
+    @State private var picked: URL?
+    @State private var confirming = false
+    @State private var done: String?
+
+    var body: some View {
+        Divider()
+        Text("Move your diary").font(.headline).accessibilityAddTraits(.isHeader)
+        Text("One file with your meals, goals, Home and meal photos. It is not encrypted, so keep it somewhere only you can reach.")
+            .font(.caption).foregroundStyle(.secondary)
+        Button("Export diary") {
+            done = nil
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("healthr-diary.healthrdiary")
+            if meals.exportDiary(to: file) {
+                exported = file
+                exporting = true
+            }
+        }
+        .frame(minHeight: 44)
+        .fileMover(isPresented: $exporting, file: exported) { result in
+            switch result {
+            case .success: done = "Diary exported."
+            case .failure(let error): meals.problem = error.localizedDescription
+            }
+        } onCancellation: {
+            // The unsaved copy holds the whole diary, so it does not stay behind.
+            guard let exported else { return }
+            do { try FileManager.default.removeItem(at: exported) } catch { meals.problem = error.localizedDescription }
+        }
+        Button("Import diary") { done = nil; picking = true }
+            .frame(minHeight: 44)
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+                switch result {
+                case .success(let file):
+                    picked = file
+                    if meals.store?.snapshot.entries.isEmpty == false { confirming = true } else { bringIn() }
+                case .failure(let error): meals.problem = error.localizedDescription
+                }
+            }
+            .confirmationDialog("Replace the diary here?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Replace with the file", role: .destructive, action: bringIn)
+            } message: {
+                Text("The meals and goals here are replaced by the file’s. You can undo it for 30 days, until you make another change.")
+            }
+        if meals.canUndoImport {
+            Button("Undo import") { meals.undoImport(); done = nil }.frame(minHeight: 44)
+        }
+        if let done { Text(done) }
+        if let problem = meals.problem { Text(problem) }
+    }
+
+    private func bringIn() {
+        guard let picked else { return }
+        let scoped = picked.startAccessingSecurityScopedResource()
+        defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+        if meals.importDiary(from: picked) { done = "Diary imported." }
+    }
+}
+
+/// Who the food numbers, the sample photo and borrowed code come from, and what leaves the device.
+struct AboutCard: View {
+    var body: some View {
+        Text("Food numbers").font(.headline).accessibilityAddTraits(.isHeader)
+        Text(FoodCredit.table)
+        Text("Foods are matched by their English names. Changed: only the code, English name, energy, protein, carbs, fat, sugar and fiber are kept, rounded to three decimals, with traces written as 0. License terms: creativecommons.org/licenses/by/4.0")
+            .font(.caption).foregroundStyle(.secondary)
+        Text(FoodCredit.barcodes)
+        Text("openfoodfacts.org. License terms: opendatacommons.org/licenses/odbl/1-0")
+            .font(.caption).foregroundStyle(.secondary)
+        Text("Sample photo").font(.headline).accessibilityAddTraits(.isHeader)
+        Text("From Nutrition5k (Thames and others, Google, CVPR 2021), cropped, CC BY 4.0.")
+        Text("Borrowed code").font(.headline).accessibilityAddTraits(.isHeader)
+        notice("Apple Health syncing from macros (MIT)", files: ["macros-MIT"])
+        notice("Saving meals from Health Nutrition (Apache 2.0)",
+               files: ["Health-Nutrition-NOTICE", "Health-Nutrition-Apache-2.0"])
+        Text("Privacy").font(.headline).accessibilityAddTraits(.isHeader)
+        Text(bundled("PRIVACY", "md"))
+    }
+
+    private func notice(_ title: String, files: [String]) -> some View {
+        DisclosureGroup {
+            Text(files.map { bundled($0, "txt") }.joined(separator: "\n\n"))
+                .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            // A label that wraps would otherwise be centred.
+            Text(title).multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+    }
+
+    private func bundled(_ name: String, _ type: String) -> String {
+        guard let url = Bundle.main.url(forResource: name, withExtension: type),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return "This text is missing from the app." }
+        return text
+    }
+}

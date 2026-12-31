@@ -21,11 +21,17 @@ PATTERNS = {
 # Keys are posix paths relative to the repository root; values are SHA-256 digests.
 REVIEWED = {
     "healthr/SampleMeal.jpg": "7ed2ea8fdcf97e8d0264580bb785b1893ad14020a30fb21b73739e58f0429454",
+    "healthr/Assets.xcassets/AppIcon.appiconset/icon.png": "c829d203b5155ea14c79f67a366de25e809498d5eeddcdce9cff017848b02c8f",
     "licenses/Health-Nutrition-Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
 }
 
+# The project's own public address, which the app sends as its contact and the install guide names.
+# Only this exact repository passes, not a page below it or another one with a longer name.
+PROJECT_ADDRESS = re.compile(re.escape("https://github.com/michaeltosic/healthr") + r"(?:\.git)?(?![\w/?#-]|\.\w)")
+
 
 def findings(text):
+    text = PROJECT_ADDRESS.sub("", text)
     return [label for label, pattern in PATTERNS.items() if pattern.search(text)]
 
 

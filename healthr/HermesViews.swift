@@ -63,6 +63,8 @@ final class Meals {
     static let lockedProblem = "The saved Hermes key cannot be read right now. Meals wait until it can."
     /// The draft logged last, kept so that Log can be taken back without losing it.
     private(set) var lastLog: Reading?
+    /// The step that brought in an imported diary, while it can still be taken back.
+    private var importStep: UUID?
     /// Nil when the diary cannot be read, so that it is never overwritten by an empty one.
     private(set) var store: LocalStore?
     /// Barcode products found before.
@@ -126,6 +128,7 @@ final class Meals {
     private func openDiary() throws {
         store = nil
         lastLog = nil
+        importStep = nil
         try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
         var folder = photos
         var values = URLResourceValues()
@@ -213,6 +216,79 @@ final class Meals {
     }
 
     func photo(_ id: UUID) -> URL { photos.appendingPathComponent(id.uuidString + ".jpg") }
+
+    /// Writes meals, goals, Home's blocks and every meal photo into one file. Drafts that are not
+    /// logged, settings and the Hermes key stay here.
+    func exportDiary(to file: URL) -> Bool {
+        problem = nil
+        guard let diary = store?.snapshot else {
+            problem = "The diary could not be read, so it cannot be exported."
+            return false
+        }
+        let kept = Set(diary.entries.flatMap(\.photos)).filter { FileManager.default.fileExists(atPath: photo($0).path) }
+        do {
+            let encoder = JSONEncoder()
+            try encoder.encode(DiaryHeader(own: connected, photos: Array(kept), diary: diary)).write(to: file, options: .atomic)
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            for id in kept {
+                try autoreleasepool {
+                    let line = try encoder.encode(DiaryPhoto(id: id, jpeg: Data(contentsOf: photo(id))))
+                    try handle.write(contentsOf: Data("\n".utf8) + line)
+                }
+            }
+            return true
+        } catch {
+            problem = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Replaces this diary with the file's. The replaced one can be brought back like any other step.
+    func importDiary(from file: URL) -> Bool {
+        problem = nil
+        guard store != nil else {
+            problem = "The diary could not be read, so nothing is written to it."
+            return false
+        }
+        do {
+            let lines = try Data(contentsOf: file, options: .mappedIfSafe).split(separator: UInt8(ascii: "\n"))
+            let decoder = JSONDecoder()
+            guard let first = lines.first, let header = try? decoder.decode(DiaryHeader.self, from: first),
+                  header.healthr == 1 else { throw DiaryFileError.unreadable }
+            // The demo's invented meals and the person's own must never end up in one diary.
+            guard header.own == connected else { throw header.own ? DiaryFileError.needsHermes : .demo }
+            var missing = Set(header.photos)
+            for line in lines.dropFirst() {
+                try autoreleasepool {
+                    let next = try decoder.decode(DiaryPhoto.self, from: line)
+                    missing.remove(next.id)
+                    if !FileManager.default.fileExists(atPath: photo(next.id).path) {
+                        try next.jpeg.write(to: photo(next.id), options: .atomic)
+                    }
+                }
+            }
+            guard missing.isEmpty else { throw DiaryFileError.unreadable }
+            let before = store?.changes.last?.id
+            guard save({ $0.update { $0 = header.diary } }) else { return false }
+            lastLog = nil
+            // A file equal to this diary makes no step, and then there is nothing to take back.
+            let step = store?.changes.last?.id
+            importStep = step == before ? nil : step
+            return true
+        } catch {
+            problem = error is DecodingError ? DiaryFileError.unreadable.errorDescription : error.localizedDescription
+            removeUnusedPhotos()
+            return false
+        }
+    }
+
+    var canUndoImport: Bool { importStep != nil && store?.changes.last?.id == importStep }
+
+    func undoImport() {
+        if canUndoImport, save({ $0.undo() }) { importStep = nil }
+    }
 
     /// The photo and the diary are written before the draft goes, so a failure loses neither.
     func log(_ reading: Reading, _ plate: Plate) -> Bool {
@@ -382,6 +458,33 @@ final class Meals {
         } catch {
             problem = error.localizedDescription
             return false
+        }
+    }
+}
+
+/// The first line of an exported diary. Each further line is one photo, so that a year of photos
+/// is never in memory at once.
+private struct DiaryHeader: Codable {
+    var healthr = 1
+    /// The person's own diary, not the demo's.
+    var own: Bool
+    var photos: [UUID]
+    var diary: Snapshot
+}
+
+private struct DiaryPhoto: Codable {
+    var id: UUID
+    var jpeg: Data
+}
+
+enum DiaryFileError: LocalizedError {
+    case unreadable, needsHermes, demo
+
+    var errorDescription: String? {
+        switch self {
+        case .unreadable: "This file is not a healthr diary, or it is incomplete. Nothing was changed."
+        case .needsHermes: "This diary was kept with a Hermes. Connect yours first, then import it."
+        case .demo: "This file holds the demo’s invented diary, so it was not put into yours."
         }
     }
 }
