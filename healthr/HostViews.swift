@@ -192,10 +192,11 @@ struct AnswerCard: View {
             if host.there && host.writing == nil { Pill(title: "Try again") { host.askAgain() } }
         }
         if !host.choice.none, let card = host.talk.card {
-            if let offered = card.block, let metric = Metric(rawValue: offered.number) {
-                BlockView(block: Block(id: UUID(), number: offered.number, face: offered.face, size: offered.size, parts: [],
-                                       homePosition: nil, widget: false, by: host.name), metric: metric, figures: figures)
+            if let offered = card.block {
+                BlockView(block: Block(shape: offered, by: host.name), figures: figures)
+                    .padding()
                     .fixedSize(horizontal: false, vertical: true)
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
                     // The block's own fill is the card's, so only an edge shows where it ends.
                     .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Color.primary.opacity(0.12)))
             }

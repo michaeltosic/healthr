@@ -1,11 +1,6 @@
 import Foundation
 import Network
 
-struct Food: Codable, Equatable {
-    var name: String
-    var grams: Int
-}
-
 enum MealInput {
     case photo(Data)
     case words(String)

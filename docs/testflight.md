@@ -15,7 +15,7 @@ What Apple asks of a first TestFlight build, read from Apple's pages on 31 Decem
 ## Needs the membership, signing or an iPhone
 
 1. An active Apple Developer Program membership, added to Xcode.
-2. Register the bundle identifier. If `org.healthr.app` is taken, choose another. Turn on HealthKit with background delivery for it.
+2. Register the bundle identifier. If `org.healthr.app` is taken, set `HEALTHR_BUNDLE_ID` to another. Turn on HealthKit with background delivery for it. Register the widgets’ identifier, the same with `.widgets`, and the App Group, the same with `group.` in front, and give both identifiers that group.
 3. Create the app record in App Store Connect: name, primary language, bundle identifier and SKU. The name must not be in use by another app.
 4. Archive with your team and upload. Each further upload needs a higher build number (`CURRENT_PROJECT_VERSION`).
 5. Create an internal testing group and add yourself. Internal testers need no Beta App Review. A build runs for 90 days.

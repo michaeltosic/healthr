@@ -1,7 +1,7 @@
 import Foundation
 
 /// Energy in kcal and the macros in grams: a goal, a day's food, or what is left of a day.
-struct Macros: Equatable {
+struct Macros: Codable, Equatable {
     var kcal = 0, protein = 0, carbs = 0, fat = 0
 
     subscript(part: Macro) -> Int {
@@ -92,23 +92,6 @@ extension Snapshot {
         let before = eaten(on: time, calendar: calendar) - (entry.map { Macros(values: $0.values) } ?? Macros())
         let counted = logged || !calendar.isDate(time, inSameDayAs: now)
         return (goal(on: time, calendar: calendar).map { Macros(values: $0.values) }, counted ? before + plate : before, counted)
-    }
-}
-
-extension LocalStore {
-    /// Counts from today on; every earlier record stays, so earlier days keep their goal.
-    @discardableResult
-    mutating func setGoal(_ split: Macros, area: UUID, maker: UUID, now: Date = Date(), calendar: Calendar = .current) -> UUID {
-        // Noon, so that a change of time zone does not move the goal to another day.
-        let from = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: now) ?? now
-        let goal = Goal(id: UUID(), areaID: area, values: split.values, makerID: maker, from: from)
-        update(at: now) { $0.goals.append(goal) }
-        return goal.id
-    }
-
-    /// Undoes one goal without touching what was logged since.
-    mutating func removeGoal(_ id: UUID) {
-        update { $0.goals.removeAll { $0.id == id } }
     }
 }
 

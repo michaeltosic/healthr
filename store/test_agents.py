@@ -369,7 +369,7 @@ class Agents(unittest.TestCase):
     def test_an_agent_changes_removes_and_offers_blocks(self):
         robin = self.agent()
         blocks = self.ok(robin, "read_blocks")["blocks"]
-        protein, sleep = blocks[0], blocks[2]
+        protein, sleep = blocks[1], blocks[3]
         self.ok(robin, "change_block", id=protein["id"], version=0, face="trend")
         removed = self.ok(robin, "remove_block", id=sleep["id"], version=0)
         now = {b["id"]: b for b in self.ok(robin, "read_blocks")["blocks"]}
@@ -389,18 +389,59 @@ class Agents(unittest.TestCase):
         card = self.held("cards", offer["id"])
         self.assertEqual((card["choices"], card["block"]["number"], card["by"]), (["Add", "Not now"], "steps", "Robin"))
 
+    # "Agents offer the same descriptions through the interface, as a card."
+    def test_an_agent_offers_a_block_of_parts_as_a_card(self):
+        robin = self.agent()
+        offer = self.ok(robin, "offer_block", parts=["gauge:protein", "left:kcal", "photos"], size=2)
+        [record] = [r for r in self.client.get("/v1/records", headers=self.phone).json()["records"]
+                    if r["id"] == offer["id"]]
+        self.assertEqual(record["data"]["block"],
+                         {"face": "parts", "size": 2, "parts": ["gauge:protein", "left:kcal", "photos"]})
+        self.assertEqual(record["data"]["question"],
+                         "Add this block to Home? Protein gauge, Calories left, Meal photos")
+
+    # "An invalid description from an agent is refused with the reason."
+    def test_an_invalid_block_is_refused_with_the_reason(self):
+        robin = self.agent()
+        for sent, reason in (
+                ({}, "one of the two"),
+                ({"number": "steps", "parts": ["photos"]}, "one of the two"),
+                ({"parts": []}, "1 to 3 parts"),
+                ({"parts": ["photos"] * 4}, "1 to 3 parts"),
+                ({"parts": ["dial:protein"]}, '"dial:protein" is no part'),
+                ({"parts": ["gauge:pulse"]}, '"gauge:pulse" is no part'),
+                ({"parts": ["gauge:weight"]}, "Weight has no goal to fill toward"),
+                ({"parts": ["note:" + "a" * 141]}, "1 to 140 characters"),
+                ({"parts": ["goal", "photos"]}, "stands alone"),
+                ({"parts": ["photos", "line:steps", "left:kcal"]}, "Three parts need size 2"),
+                ({"parts": ["photos"], "face": "trend"}, "face belongs to a number block")):
+            with self.subTest(sent=sent):
+                self.assertIn(reason, self.call(robin, "offer_block", **sent).json()["error"])
+
+    def test_a_removed_goal_band_is_saved_as_off_and_undo_brings_it_back(self):
+        robin = self.agent()
+        goal = self.ok(robin, "read_blocks")["blocks"][0]
+        self.assertEqual(goal["parts"], ["goal"])
+        removed = self.ok(robin, "remove_block", id=goal["id"], version=0)
+        self.assertIsNone(self.block(robin, goal["id"]))
+        self.assertEqual(self.held("blocks", goal["id"])["face"], "off")
+        [did] = self.client.get("/v1/agents", headers=self.phone).json()["did"]
+        self.assertEqual(did["what"], "Removed a block: Your goal")
+        self.client.post(f"/v1/changes/{removed['change']}/undo", headers=self.phone)
+        self.assertEqual(self.block(robin, goal["id"])["face"], "parts")
+
     def block(self, agent, rid):
         return next((b for b in self.ok(agent, "read_blocks")["blocks"] if b["id"] == rid), None)
 
     def test_undo_gives_back_a_first_block_an_agent_changed_or_removed(self):
         robin = self.agent()
-        first = self.ok(robin, "read_blocks")["blocks"][0]
+        first = self.ok(robin, "read_blocks")["blocks"][1]
         changed = self.ok(robin, "change_block", id=first["id"], version=0, face="trend")
         [did] = self.client.get("/v1/agents", headers=self.phone).json()["did"]
         self.assertEqual(did["what"], "Changed a block: Protein")
         self.client.post(f"/v1/changes/{changed['change']}/undo", headers=self.phone)
         self.assertEqual(self.block(robin, first["id"])["face"], "today")
-        second = self.ok(robin, "read_blocks")["blocks"][1]
+        second = self.ok(robin, "read_blocks")["blocks"][2]
         removed = self.ok(robin, "remove_block", id=second["id"], version=0)
         self.assertIsNone(self.block(robin, second["id"]))
         self.client.post(f"/v1/changes/{removed['change']}/undo", headers=self.phone)

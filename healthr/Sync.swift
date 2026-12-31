@@ -149,10 +149,9 @@ extension Snapshot {
     mutating func answer(card id: UUID, _ answer: String) {
         guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
         cards[index].answer = answer
-        if answer == "Add", let offer = cards[index].block {
+        if answer == "Add", let offer = cards[index].block, offer.isValid {
             let maker = cards[index].by
-            editHome { $0.append(Block(id: UUID(), number: offer.number, face: offer.face, size: offer.size,
-                                       parts: [], homePosition: nil, widget: false, by: maker)) }
+            editHome { $0.append(Block(shape: offer, by: maker)) }
         }
     }
 

@@ -42,6 +42,9 @@ struct Block: Codable, Equatable, Identifiable {
     var widget: Bool
     /// The name of the agent that offered it.
     var by: String? = nil
+    /// The face its widget shows when not Home's, and whether the widget carries a button that opens Grab.
+    var widgetFace: String? = nil
+    var grab: Bool? = nil
 }
 
 struct Card: Codable, Equatable, Identifiable {
@@ -56,7 +59,7 @@ struct Card: Codable, Equatable, Identifiable {
     var time: Date? = nil
     var choices: [String]? = nil
     var entryID: UUID? = nil
-    var block: OfferedBlock? = nil
+    var block: BlockShape? = nil
     /// The meal it is about and what a Yes would change, in the store's words.
     var detail: String? = nil
     /// That change as the store compares it, sent back untouched with the answer.
@@ -67,12 +70,6 @@ struct Card: Codable, Equatable, Identifiable {
     var goal: [String: Double]? = nil
     /// The meal that advice is for.
     var mealTime: Date? = nil
-}
-
-struct OfferedBlock: Codable, Equatable {
-    var number: String
-    var face: String
-    var size: Int
 }
 
 struct Goal: Codable, Equatable, Identifiable {
@@ -183,94 +180,4 @@ struct Change: Codable, Equatable, Identifiable {
     var id: UUID
     var time: Date
     var undo: SnapshotPatch
-}
-
-struct LocalStore: Codable {
-    private static let undoWindow: TimeInterval = 30 * 24 * 60 * 60
-    private(set) var snapshot = Snapshot()
-    private(set) var changes: [Change] = []
-    /// Nil until the diary is connected to a home store.
-    var synced: SyncState?
-
-    init() {}
-
-    init(from decoder: Decoder) throws {
-        // Diaries saved before patches kept the whole earlier snapshot in `before`.
-        struct Saved: Decodable {
-            var id: UUID
-            var time: Date
-            var before: Snapshot?
-            var undo: SnapshotPatch?
-        }
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        snapshot = try values.decode(Snapshot.self, forKey: .snapshot)
-        synced = try values.decodeIfPresent(SyncState.self, forKey: .synced)
-        var after = snapshot
-        for saved in try values.decode([Saved].self, forKey: .changes).reversed() {
-            guard let undo = saved.undo ?? saved.before.map({ SnapshotPatch(from: after, to: $0) }) else {
-                throw DecodingError.dataCorruptedError(forKey: .changes, in: values, debugDescription: "A change cannot be undone.")
-            }
-            after = undo.apply(to: after)
-            changes.append(Change(id: saved.id, time: saved.time, undo: undo))
-        }
-        changes.reverse()
-    }
-
-    /// Every photo the diary shows, or could show again after an undo.
-    var photos: Set<UUID> {
-        let earlier = changes.flatMap { $0.undo.entries?.put.map(\.value) ?? [] }
-        return Set((snapshot.entries + earlier).flatMap(\.photos))
-    }
-
-    mutating func update(at time: Date = Date(), _ edit: (inout Snapshot) -> Void) {
-        let before = snapshot
-        var next = before
-        edit(&next)
-        guard next != before else { return }
-        expire(at: time)
-        let undo = SnapshotPatch(from: next, to: before)
-        // A field added to Snapshot must be added to SnapshotPatch too, or undo would skip it.
-        assert(undo.apply(to: next) == before)
-        changes.append(Change(id: UUID(), time: time, undo: undo))
-        snapshot = next
-        noteRemovals(at: time)
-    }
-
-    /// A restore is not a step that undo could take back.
-    mutating func replace(snapshot next: Snapshot, synced state: SyncState) {
-        snapshot = next
-        synced = state
-    }
-
-    private mutating func noteRemovals(at time: Date) {
-        guard var state = synced else { return }
-        let present = snapshot.recordKeys
-        for key in state.sent.keys where !present.contains(key) && state.removed[key] == nil { state.removed[key] = time }
-        state.removed = state.removed.filter { !present.contains($0.key) }
-        synced = state
-    }
-
-    /// Drops the steps that are too old to be undone.
-    mutating func expire(at now: Date) {
-        changes.removeFirst(changes.prefix { now.timeIntervalSince($0.time) > Self.undoWindow }.count)
-    }
-
-    @discardableResult
-    mutating func undo(at now: Date = Date()) -> Bool {
-        guard let change = changes.last,
-              now >= change.time,
-              now.timeIntervalSince(change.time) <= Self.undoWindow else { return false }
-        snapshot = change.undo.apply(to: snapshot)
-        changes.removeLast()
-        noteRemovals(at: now)
-        return true
-    }
-
-    func save(to url: URL) throws {
-        try JSONEncoder().encode(self).write(to: url, options: .atomic)
-    }
-
-    static func load(from url: URL) throws -> LocalStore {
-        try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
-    }
 }

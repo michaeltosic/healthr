@@ -9,6 +9,8 @@
 	<array>
 		<string>fetch</string>
 	</array>
+	<key>AppGroup</key>
+	<string>group.$(HEALTHR_BUNDLE_ID)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>CFBundleURLTypes</key>

@@ -116,6 +116,7 @@ final class HostTests: XCTestCase {
             #"{"card":{"kind":"correct","meal":7,"foods":[{"name":"rice","grams":90}]}}"#,
             #"{"card":{"kind":"correct","meal":1,"foods":[{"name":"rice","grams":90}],"delete":true}}"#,
             #"{"card":{"kind":"block","number":"mood","face":"today","size":1}}"#,
+            #"{"card":{"kind":"block","parts":["gauge:weight"],"size":1}}"#,
             #"{"goal":{"kcal":1800,"protein":300,"carbs":300,"fat":90}}"#,
             #"{"followups":["One","Two","Three","Four"],"card":{"kind":"suggest","title":"Eat"}}"#,
             #"{"card":{"kind":"meal","foods":[{"name":"cake","grams":90}]}"#,

@@ -1,5 +1,10 @@
 import Foundation
 
+struct Food: Codable, Equatable {
+    var name: String
+    var grams: Int
+}
+
 /// Grams per 100 g of food, or of a counted portion; energy in kcal.
 /// nil means the source has no value, which is not the same as zero.
 struct Nutrients: Codable, Equatable {

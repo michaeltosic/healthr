@@ -2,6 +2,8 @@ healthr has no account, no server of its makers, no advertising and no tracking.
 
 What stays on your device: your meals, goals, meal photos and settings. Meal photos are kept out of iCloud backup and the Photos app. The rest of the diary is part of your device's backup, including iCloud Backup if you use it.
 
+Widgets: for its widgets the app keeps a copy of what Home draws in storage that only healthr and its widgets share: meal times and numbers, goals, blocks, the Apple Health values you switched on and small pictures of your last three meal photos. It holds no words or food names and is kept out of iCloud backup. A widget you add shows its numbers or photos on your Home Screen or wherever else iOS shows widgets, where anyone who sees the screen can read them.
+
 Apple Health: nothing is read or written until you switch it on. You choose what is read: food, sleep, steps, weight or workouts. healthr writes only the meals you log, and only after you switch on "This app counts my food". Apple Health data is used to show your numbers and is never used for advertising.
 
 Notifications: if you switch on meal reminders, your iPhone schedules them from your diary. Nothing is sent anywhere for them.

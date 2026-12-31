@@ -1,7 +1,7 @@
 import Foundation
 
 enum DemoCard: String {
-    case camera, meal, answer, number, blocks, profile, chats, diary, hermes, goal, health, about, store
+    case camera, meal, answer, number, blocks, parts, profile, chats, diary, hermes, goal, health, about, store
 }
 
 struct DemoFlow {
@@ -121,9 +121,7 @@ actor MadeUpHost {
             return #"{"card":{"kind":"suggest","title":"Skyr with raspberries next?","why":"You are short on protein today.","foods":[{"name":"skyr","grams":250},{"name":"raspberries","grams":50}]}}"#
         }
         if system.contains("You are ") {
-            if words.range(of: "block|chart|widget|pareto|trend", options: .regularExpression) != nil {
-                return #"Here is your protein over the last days. {"card":{"kind":"block","number":"protein","face":"trend","size":2,"why":"It shows which days fell short."}}"#
-            }
+            if Spoken.asksForBlock(words) { return block(words) }
             if words.range(of: "weight|muscle|goal|calories a day", options: .regularExpression) != nil {
                 return #"I would hold the energy a little lower and keep protein high. {"goal":{"kcal":1850,"protein":130,"carbs":190,"fat":60}}"#
             }
@@ -133,6 +131,20 @@ actor MadeUpHost {
         return body.range(of: Data("image_url".utf8)) != nil
             ? #"{"foods":[{"name":"chicken breast","grams":160},{"name":"cauliflower","grams":110},{"name":"cherry tomatoes","grams":90},{"name":"green pepper","grams":50},{"name":"red onion","grams":35}]}"#
             : #"{"foods":[{"name":"oats","grams":80},{"name":"raspberries","grams":50}]}"#
+    }
+
+    /// The demo's reading of a sentence about a block, by the words a part is named with.
+    private static func block(_ words: String) -> String {
+        if words.contains("blood") { return #"{"nopart":true}"# }
+        let number = [("calorie", "kcal"), ("kcal", "kcal"), ("sleep", "sleep"), ("step", "steps"), ("weight", "weight")]
+            .first { words.contains($0.0) }?.1 ?? "protein"
+        let parts = [("gauge", "gauge:\(number)"), ("ring", "gauge:\(number)"), ("left", "left:\(number)"),
+                     ("line", "line:\(number)"), ("photo", "photos"), ("goal", "goal")]
+            .filter { words.range(of: "\\b\($0.0)", options: .regularExpression) != nil }.map { "\"\($0.1)\"" }
+        let face = words.contains("pareto") ? "pareto" : words.contains("today") ? "today" : "trend"
+        let shape = parts.isEmpty ? #""number":"\#(number)","face":"\#(face)","size":2"#
+            : #""parts":[\#(parts.joined(separator: ","))],"size":2"#
+        return #"Here it is. {"card":{"kind":"block",\#(shape),"why":"You asked for it."}}"#
     }
 
     nonisolated func reader(key: String = "made-up", language: String = "English",
