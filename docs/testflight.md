@@ -19,7 +19,7 @@ What Apple asks of a first TestFlight build, read from Apple's pages on 31 Decem
 3. Create the app record in App Store Connect: name, primary language, bundle identifier and SKU. The name must not be in use by another app.
 4. Archive with your team and upload. Each further upload needs a higher build number (`CURRENT_PROJECT_VERSION`).
 5. Create an internal testing group and add yourself. Internal testers need no Beta App Review. A build runs for 90 days.
-6. On the iPhone, check what the simulator cannot: Apple Health reading, writing and background delivery, the camera and barcodes, speaking, meal reminders with the app closed, and exporting and importing the diary through Files.
+6. On the iPhone, check what the simulator cannot: Apple Health reading, writing and background delivery, the camera and barcodes, speaking, meal reminders with the app closed, placing a widget, picking its block with Edit Widget, its Grab button and what it shows while the iPhone is locked, and exporting and importing the diary through Files.
 
 ## Before testers outside your own team, or the App Store
 

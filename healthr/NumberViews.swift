@@ -340,6 +340,14 @@ struct WidgetSection: View {
             BlockView(block: block.asWidget, figures: figures, compact: true)
                 .padding()
                 .frame(width: block.size == 2 ? 338 : 158, height: 158)
+                .overlay(alignment: .bottomTrailing) {
+                    if block.grab == true {
+                        Text("Grab").font(.caption.weight(.semibold)).foregroundStyle(.black)
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Color(red: 1, green: 0.66, blue: 0.25), in: Capsule()).padding(14)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 26))
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .frame(maxWidth: .infinity)
