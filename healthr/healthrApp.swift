@@ -237,8 +237,15 @@ struct HomeFrame: View {
                     Text(health.reads.isEmpty ? "DEMO · INVENTED DATA" : "DEMO MEALS · INVENTED").font(.caption).foregroundStyle(.secondary)
                 }
                 Text(daySentence(goal: todaysGoal, eaten: eatenToday)).font(.system(size: headlineSize, weight: .light))
+                if figures.uncounted(on: Date()) > 0,
+                   let meal = meals.store?.snapshot.meals(on: Date()).first(where: { $0.uncounted > 0 }) {
+                    Button { openLogged(meal.id) } label: {
+                        UncountedNote(count: figures.uncounted(on: Date())).font(.headline).frame(minHeight: 44)
+                    }.buttonStyle(.plain)
+                }
                 // The goal band stands above today's meals while it is the first block.
-                if let first = blocks.first, first.isGoal { homeBlocks([first]) }
+                // The sentence's own note stands right above the band, which does not repeat it.
+                if let first = blocks.first, first.isGoal { homeBlocks([first], noted: true) }
                 // Advice runs out by the clock alone.
                 TimelineView(.everyMinute) { context in
                     if let advice = meals.store?.snapshot.advice(at: context.date) {
@@ -251,7 +258,7 @@ struct HomeFrame: View {
                 let today = meals.store?.snapshot.meals(on: Date()) ?? []
                 if today.isEmpty { Text("Nothing logged yet.").foregroundStyle(.secondary) }
                 ForEach(today) { entry in
-                    Button { show(.logged(entry.id)) } label: { MealRow(meal: entry) }.buttonStyle(.plain)
+                    Button { openLogged(entry.id) } label: { MealRow(meal: entry) }.buttonStyle(.plain)
                 }
                 homeBlocks(blocks.first?.isGoal == true ? Array(blocks.dropFirst()) : blocks).id("blocks")
                 if meals.lastLog != nil {
@@ -291,8 +298,10 @@ struct HomeFrame: View {
 
     private var blocks: [Block] { meals.store?.snapshot.home ?? Snapshot.firstHome }
 
-    private func homeBlocks(_ blocks: [Block]) -> some View {
-        HomeBlocks(blocks: blocks, figures: figures, selected: current == .blocks ? selectedBlock : nil) { block in
+    private func homeBlocks(_ blocks: [Block], noted: Bool = false) -> some View {
+        var figures = figures
+        figures.noted = noted
+        return HomeBlocks(blocks: blocks, figures: figures, selected: current == .blocks ? selectedBlock : nil) { block in
             if current == .blocks { selectedBlock = block.id } else { tap(block) }
         }
     }
@@ -495,6 +504,12 @@ struct HomeFrame: View {
         open(.meal)
     }
 
+    /// Opens a meal from beside its total, on the first food that total leaves out.
+    private func openLogged(_ id: UUID) {
+        show(.logged(id))
+        meal.showUncounted()
+    }
+
     private func grab() {
         guard current == .camera else { return open(.camera) }
         if meals.demo { takeSample() }
@@ -514,6 +529,7 @@ struct HomeFrame: View {
                 Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title2) }
                     .accessibilityLabel("Close card")
             }.padding()
+            ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     cardBody(card)
@@ -525,6 +541,10 @@ struct HomeFrame: View {
             .defaultScrollAnchor(.top, for: .alignment)
             // A new answer on the goal card shows from the top; a stepper press must not scroll.
             .id(card == .goal ? goalAnswers : 0)
+            .task(id: meal.leads) {
+                if card == .meal, meal.leads > 0, let index = meal.selected { scroll.scrollTo("food-\(index)", anchor: .top) }
+            }
+            }
             Divider()
             if card == .number { FacePicker(face: $numberFace, widget: blocks.contains { $0.id == shownBlock || $0.metric == shown }).padding(.horizontal).padding(.top, 8) }
             if card == .meal {
@@ -569,7 +589,7 @@ struct HomeFrame: View {
                                storageError = meals.problem
                            }
                        },
-                       open: { show(.logged($0)) })
+                       open: openLogged)
                 .id(shown)
             }
         case .blocks:
@@ -609,7 +629,7 @@ struct HomeFrame: View {
         case .store:
             StoreSetup(meals: meals, health: health)
         case .diary:
-            DiaryList(meals: meals) { show(.logged($0)) }
+            DiaryList(meals: meals, open: openLogged)
             DiaryTransfer(meals: meals)
         case .goal:
             if goalAsking != nil {
@@ -618,7 +638,8 @@ struct HomeFrame: View {
             }
             GoalCard(goal: meals.store?.snapshot.goal(on: Date()), eaten: eatenToday, note: goalNote, draft: $goalDraft,
                      insight: meals.store?.snapshot.agentInsight ?? meals.store?.snapshot.cards.last { $0.by == nil && $0.result != nil },
-                     figures: figures, showNumber: { showNumber($0, $1, by: $2) }, undo: undoGoal, logAsFood: logAsFood)
+                     figures: figures, showNumber: { showNumber($0, $1, by: $2) }, undo: undoGoal, logAsFood: logAsFood,
+                     showUncounted: openLogged)
             if let block = blocks.first(where: \.isGoal) {
                 WidgetSection(block: block, figures: figures, placed: placed.contains(block.id)) { body in
                     editHome { home in
@@ -647,7 +668,13 @@ struct HomeFrame: View {
     @ViewBuilder private var cameraCard: some View {
         if let id = logged, let entry = meals.store?.snapshot.entries.first(where: { $0.id == id }) {
             HStack {
-                Text("Logged \(Int(entry.values["kcal"] ?? 0)) kcal.")
+                if entry.uncounted > 0 {
+                    Button { openLogged(id) } label: {
+                        Text(entry.loggedLine).multilineTextAlignment(.leading).underline().padding(.vertical, 8).frame(minHeight: 44)
+                    }.buttonStyle(.plain)
+                } else {
+                    Text(entry.loggedLine)
+                }
                 Spacer()
                 Button("Undo") { meals.save { $0.remove(entry: id) } }.frame(minWidth: 44, minHeight: 44)
             }.padding(.horizontal).background(background, in: Capsule())
@@ -682,7 +709,10 @@ struct HomeFrame: View {
             ForEach(usual) { item in
                 Button { logged = meals.logAgain(item.plate) } label: {
                     HStack {
-                        Text(item.plate.title).multilineTextAlignment(.leading)
+                        VStack(alignment: .leading) {
+                            Text(item.plate.title).multilineTextAlignment(.leading)
+                            UncountedNote(count: item.plate.uncounted.count)
+                        }.padding(.vertical, 8)
                         Spacer()
                         Text("\(Int(item.plate.values["kcal"] ?? 0)) kcal").font(.callout).monospacedDigit()
                     }.padding(.horizontal, 14).frame(minHeight: 52)

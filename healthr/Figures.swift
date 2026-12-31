@@ -15,6 +15,8 @@ struct Figures {
     var countsFrom: String?
     /// Small pictures of the last meals that have a photo, newest first.
     var photos: [Data] = []
+    /// True where a note about foods not counted already stands above the block drawn.
+    var noted = false
 
     var demo: Bool { !real && reads.isEmpty }
 
@@ -29,6 +31,11 @@ struct Figures {
         let others = reads.contains(.food) ? health.food[day] : nil
         if let countsFrom, day >= countsFrom { return diary ?? others }
         return others ?? diary
+    }
+
+    /// The foods missing from the day's food shown. Another app's total has none of the diary's meals in it.
+    func uncounted(on day: Date) -> Int {
+        foodIsAnothers(on: day) ? 0 : snapshot.meals(on: day, calendar: calendar).uncounted
     }
 
     /// Whether the day's food shown is another app's, and so does not include the diary's meals.
@@ -145,7 +152,11 @@ struct WidgetDiary: Codable, Equatable {
     init(_ snapshot: Snapshot) {
         entries = snapshot.entries.filter { $0.kind == "meal" }.map {
             var entry = $0
-            (entry.meal, entry.words, entry.photos) = (nil, "", [])
+            // A nameless row for each food left out, so that a widget can say how many there are.
+            entry.meal = entry.uncounted == 0 ? nil : [MealVersion(
+                plate: Plate(items: Array(repeating: MealItem(name: "", grams: 0), count: entry.uncounted)),
+                time: entry.time, makerID: entry.makerID)]
+            (entry.words, entry.photos) = ("", [])
             return entry
         }
         goals = snapshot.goals

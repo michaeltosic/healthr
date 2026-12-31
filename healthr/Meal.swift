@@ -43,6 +43,9 @@ struct Plate: Codable, Equatable {
         return ["kcal": total(\.kcal), "protein": total(\.protein), "carbs": total(\.carbs), "fat": total(\.fat)]
     }
 
+    /// The places of the foods that are in no total.
+    var uncounted: [Int] { items.indices.filter { Self.calories(items[$0]) == nil } }
+
     var title: String {
         items.isEmpty ? "No food" : items.map(\.name).joined(separator: ", ")
     }
@@ -83,6 +86,23 @@ struct Plate: Codable, Equatable {
     static func shareText(_ share: Double) -> String {
         share.formatted(.number.precision(.fractionLength(0...1))) + "×"
     }
+}
+
+/// Stands beside every total that leaves foods out, on screen and in what a host is told.
+func uncountedNote(_ count: Int) -> String {
+    "\(count) \(count == 1 ? "food" : "foods") not counted"
+}
+
+extension Entry {
+    var uncounted: Int { meal?.last?.plate.uncounted.count ?? 0 }
+
+    var loggedLine: String {
+        "Logged \(Int(values["kcal"] ?? 0)) kcal" + (uncounted > 0 ? ", \(uncountedNote(uncounted))." : ".")
+    }
+}
+
+extension [Entry] {
+    var uncounted: Int { reduce(0) { $0 + $1.uncounted } }
 }
 
 extension FoodTable {

@@ -64,6 +64,13 @@ struct NumberCard: View {
             Text(note)
         } else if face == "today" {
             today(values)
+            let meals = figures.snapshot.meals(on: figures.now, calendar: figures.calendar)
+            if metric == .protein || metric == .kcal, figures.uncounted(on: figures.now) > 0,
+               let meal = meals.first(where: { $0.uncounted > 0 }) {
+                Button { open(meal.id) } label: {
+                    UncountedNote(count: figures.uncounted(on: figures.now)).frame(minHeight: 44)
+                }.buttonStyle(.plain)
+            }
         } else {
             if !(face == "pareto" && metric == .weight) {
                 Picker("Days", selection: $days) {
