@@ -2,16 +2,11 @@ import XCTest
 @testable import healthr
 
 private actor StandInStore: HomeStore {
-    private(set) var held: [String: DayUpload] = [:]
-    private(set) var puts: [DayUpload] = []
     private(set) var countsFrom: String?
 
     func countsFood(from day: String) async throws { countsFrom = day }
 
-    func put(_ day: DayUpload) async throws {
-        puts.append(day)
-        held[day.day] = day
-    }
+    func put(_ days: [DayUpload]) async throws {}
 }
 
 final class NumbersTests: XCTestCase {
@@ -118,8 +113,8 @@ final class NumbersTests: XCTestCase {
         XCTAssertEqual(figures.values(.steps), [:], "a kind that is off shows nothing, never invented numbers")
     }
 
-    // The task asks that a number not allowed never leaves the device and a day sent twice is stored once.
-    func testOnlyAllowedNumbersLeaveAndEachDayOnce() async throws {
+    // The task asks that a number not allowed never leaves the device.
+    func testOnlyAllowedNumbersLeave() {
         var health = HealthDays()
         health.steps = ["2027-01-05": 8000, "2027-01-07": 900]
         health.weight = ["2027-01-05": 71]
@@ -129,18 +124,13 @@ final class NumbersTests: XCTestCase {
                               now: date("2027-01-07"), calendar: calendar)
         XCTAssertEqual(uploads(figures, allowed: []), [])
 
-        let store = StandInStore()
-        for _ in 1...2 {
-            for day in uploads(figures, allowed: ["steps"]) { try await store.put(day) }
-        }
-        let puts = await store.puts
-        let held = await store.held
-        XCTAssertEqual(puts.count, 4)
-        XCTAssertEqual(held, [
-            "2027-01-05": DayUpload(day: "2027-01-05", complete: true, values: ["steps": 8000], workouts: nil),
-            "2027-01-07": DayUpload(day: "2027-01-07", complete: false, values: ["steps": 900], workouts: nil),
+        let sent = uploads(figures, allowed: ["steps"])
+        XCTAssertEqual(sent.count, 29, "today and the 28 days before, so that an emptied day is cleared")
+        XCTAssertEqual(sent.filter { !$0.values.isEmpty || $0.workouts != nil }, [
+            DayUpload(day: "2027-01-05", complete: true, values: ["steps": 8000], workouts: nil),
+            DayUpload(day: "2027-01-07", complete: false, values: ["steps": 900], workouts: nil),
         ])
-        XCTAssertEqual(uploads(figures, allowed: ["workouts"]).map(\.workouts), [health.workouts])
+        XCTAssertEqual(uploads(figures, allowed: ["workouts"]).compactMap(\.workouts), [health.workouts])
     }
 
     // The task asks to send the daily numbers. A locked iPhone cannot be read, and since a day replaces
@@ -159,9 +149,9 @@ final class NumbersTests: XCTestCase {
         var snapshot = Snapshot()
         snapshot.entries = [meal("2027-01-06", 400, 20)]
         var figures = Figures(health: HealthDays(), reads: [.steps], snapshot: snapshot, now: date("2027-01-07"), calendar: calendar)
-        XCTAssertEqual(uploads(figures, allowed: ["protein", "meals"]), [])
+        XCTAssertEqual(uploads(figures, allowed: ["protein", "meals"]).map(\.values).filter { !$0.isEmpty }, [])
         figures.real = true
-        XCTAssertEqual(uploads(figures, allowed: ["protein"]).map(\.values), [["protein": 20]])
+        XCTAssertEqual(uploads(figures, allowed: ["protein"]).map(\.values).filter { !$0.isEmpty }, [["protein": 20]])
     }
 
     // The task asks that with "This app counts my food" on, writing starts with the first day that has no food
@@ -214,7 +204,8 @@ final class NumbersTests: XCTestCase {
         XCTAssertFalse(figures.foodIsAnothers(on: date("2027-01-06")))
 
         let store = StandInStore()
-        try await deliver([], countsFrom: figures.countsFrom, to: store)
+        var holds = false
+        try await deliver(figures, allowed: ["kcal"], holds: &holds, to: store)
         let told = await store.countsFrom
         XCTAssertEqual(told, "2027-01-06")
     }

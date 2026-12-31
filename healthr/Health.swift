@@ -48,7 +48,7 @@ struct HealthDays: Equatable {
     var workouts: [Workout] = []
 }
 
-/// Where each number comes from. With no Hermes and no Apple Health, Home is the demo, with invented history.
+/// Where each number comes from. With no Hermes, no home store and no Apple Health, Home is the demo, with invented history.
 struct Figures {
     var health: HealthDays
     var reads: Set<HealthKind>
@@ -198,24 +198,35 @@ struct DayUpload: Codable, Equatable {
 protocol HomeStore: Sendable {
     /// From this day on the app counts the person's food, so the store takes it from here alone.
     func countsFood(from day: String) async throws
-    func put(_ day: DayUpload) async throws
+    /// A day that holds nothing removes what the store had for it.
+    func put(_ days: [DayUpload]) async throws
 }
 
-func deliver(_ days: [DayUpload], countsFrom: String?, to store: HomeStore) async throws {
-    if let countsFrom { try await store.countsFood(from: countsFrom) }
-    for day in days { try await store.put(day) }
+/// `holds` says the store may have numbers of this phone, so that switching the last one off takes the
+/// last days back once. True when the store was told something.
+@discardableResult
+func deliver(_ figures: Figures, allowed: Set<String>, holds: inout Bool, to store: HomeStore) async throws -> Bool {
+    let days = uploads(figures, allowed: allowed, withdrawing: holds && allowed.isEmpty)
+    if days.isEmpty { return false }
+    // Before the send: an answer can be lost after the store kept the days.
+    holds = true
+    if !allowed.isEmpty, let from = figures.countsFrom { try await store.countsFood(from: from) }
+    try await store.put(days)
+    holds = !allowed.isEmpty
+    return true
 }
 
 /// The last 28 full days and today, holding only what the person allowed. Never from the demo, and never
-/// after a failed read, since a day replaces the one the store holds.
-func uploads(_ figures: Figures, allowed: Set<String>, days: Int = 28) -> [DayUpload] {
-    guard figures.complete, !figures.demo, !allowed.isEmpty else { return [] }
+/// after a failed read, since a day replaces the one the store holds. A day that holds nothing is kept, so
+/// that the store drops the total of a meal that was the day's only one and is now removed.
+func uploads(_ figures: Figures, allowed: Set<String>, days: Int = 28, withdrawing: Bool = false) -> [DayUpload] {
+    guard figures.complete, !figures.demo, !allowed.isEmpty || withdrawing else { return [] }
     var figures = figures
     if !figures.real { figures.snapshot.entries = [] }
     let calendar = figures.calendar
     let values = Metric.allCases.filter { allowed.contains($0.rawValue) }.map { ($0.rawValue, figures.values($0)) }
     let today = dayKey(figures.now, calendar: calendar)
-    return (fullDays(days, before: figures.now, calendar: calendar) + [figures.now]).compactMap { date in
+    return (fullDays(days, before: figures.now, calendar: calendar) + [figures.now]).map { date in
         let day = dayKey(date, calendar: calendar)
         var upload = DayUpload(day: day, complete: day != today, values: [:], workouts: nil)
         for (name, byDay) in values { upload.values[name] = byDay[day] }
@@ -223,7 +234,7 @@ func uploads(_ figures: Figures, allowed: Set<String>, days: Int = 28) -> [DayUp
             let found = figures.health.workouts.filter { dayKey($0.start, calendar: calendar) == day }
             if !found.isEmpty { upload.workouts = found }
         }
-        return upload.values.isEmpty && upload.workouts == nil ? nil : upload
+        return upload
     }
 }
 
@@ -280,8 +291,11 @@ final class Health {
     private(set) var countsFrom = UserDefaults.standard.string(forKey: "healthCountsFrom")
     /// The diary as the app holds it, and whether it is the person's own. Nil when it cannot be read.
     var diary: (@MainActor () -> (snapshot: Snapshot, real: Bool)?)?
-    /// Nil until a home store exists, so nothing leaves the device.
-    var store: HomeStore?
+    var home: (@MainActor () -> HomeStore?)?
+    /// Nil until a home store is connected, so nothing leaves the device.
+    var store: HomeStore? { home?() }
+    /// Why the last send to the home store failed, for the store's card.
+    private(set) var storeProblem: String?
 
     private init() {
         reads = Set((UserDefaults.standard.stringArray(forKey: "healthReads") ?? []).compactMap(HealthKind.init(rawValue:)))
@@ -310,10 +324,13 @@ final class Health {
         guard let store else { return }
         let from = real ? countsFrom : nil
         let figures = Figures(health: days, reads: reads, snapshot: snapshot, complete: readAll, real: real, countsFrom: from)
+        var holds = UserDefaults.standard.bool(forKey: "healthSent")
+        defer { UserDefaults.standard.set(holds, forKey: "healthSent") }
         do {
-            try await deliver(uploads(figures, allowed: sends), countsFrom: from, to: store)
+            if try await deliver(figures, allowed: sends, holds: &holds, to: store) { storeProblem = nil }
         } catch {
-            problem = "The home store could not be reached. The numbers are sent again later."
+            // Shown on the store's card and not as an alert: the app works offline.
+            storeProblem = error.localizedDescription
         }
     }
 

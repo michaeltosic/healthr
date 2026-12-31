@@ -42,6 +42,12 @@ struct FoodMemory: Codable, Equatable {
         portions[foodID] = Array(((portions[foodID] ?? []) + [grams]).suffix(5))
     }
 
+    /// Adds what a store kept. This phone's wins where both know the words or the food.
+    mutating func add(_ other: FoodMemory) {
+        choices.merge(other.choices) { own, _ in own }
+        portions.merge(other.portions) { own, _ in own }
+    }
+
     func usualGrams(of foodID: String) -> Double? {
         guard let recent = portions[foodID]?.sorted(), !recent.isEmpty else { return nil }
         return (recent[(recent.count - 1) / 2] + recent[recent.count / 2]) / 2

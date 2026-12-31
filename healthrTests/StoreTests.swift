@@ -36,10 +36,10 @@ final class StoreTests: XCTestCase {
         try diary.save(to: support.appendingPathComponent("diary.json"))
 
         var readable = false
-        let meals = Meals(support: support) {
+        let meals = Meals(support: support, saved: {
             guard readable else { throw CocoaError(.fileReadNoPermission) }
             return (URL(string: "made-up://host")!, "made-up")
-        }
+        }, savedStore: { nil })
         XCTAssertEqual(meals.queue?.readings.map(\.words), ["Two eggs"])
         XCTAssertEqual(meals.store?.snapshot.entries, diary.snapshot.entries)
         XCTAssertTrue(meals.connected)
@@ -59,7 +59,7 @@ final class StoreTests: XCTestCase {
     // An undone or removed meal keeps its photo only while undo can bring the meal back.
     func testThePhotoOfARemovedMealGoesOnceUndoIsOver() throws {
         let support = folder()
-        let meals = Meals(support: support) { nil }
+        let meals = Meals(support: support, saved: { nil }, savedStore: { nil })
         let queue = try XCTUnwrap(meals.queue)
         func logPhoto() throws -> UUID {
             let id = try queue.add(photo: try samplePhoto)
@@ -153,7 +153,7 @@ final class StoreTests: XCTestCase {
 
     // The ask: one file with entries, goals and photos, so a diary can move between copies of the app.
     func testAnExportedDiaryReadsIntoAFreshCopyAndTheImportCanBeUndone() throws {
-        let old = Meals(support: folder()) { nil }
+        let old = Meals(support: folder(), saved: { nil }, savedStore: { nil })
         let queue = try XCTUnwrap(old.queue)
         try queue.add(photo: try samplePhoto)
         let meal = try XCTUnwrap(queue.readings.last)
@@ -162,7 +162,7 @@ final class StoreTests: XCTestCase {
         let file = folder()
         XCTAssertTrue(old.exportDiary(to: file))
 
-        let fresh = Meals(support: folder()) { nil }
+        let fresh = Meals(support: folder(), saved: { nil }, savedStore: { nil })
         let before = try XCTUnwrap(fresh.store?.snapshot)
         XCTAssertNotEqual(before, old.store?.snapshot)
         XCTAssertTrue(fresh.importDiary(from: file))
@@ -176,7 +176,7 @@ final class StoreTests: XCTestCase {
     // An import replaces a diary, so a file that is cut short, is something else, or belongs to the
     // other kind of diary must change nothing.
     func testAFileThatIsNotThisKindOfDiaryChangesNothing() throws {
-        let old = Meals(support: folder()) { nil }
+        let old = Meals(support: folder(), saved: { nil }, savedStore: { nil })
         let queue = try XCTUnwrap(old.queue)
         try queue.add(photo: try samplePhoto)
         XCTAssertTrue(old.log(try XCTUnwrap(queue.readings.last), try plate(80)))
@@ -185,7 +185,7 @@ final class StoreTests: XCTestCase {
         let whole = try Data(contentsOf: file)
         let header = try XCTUnwrap(whole.split(separator: UInt8(ascii: "\n")).first)
 
-        let fresh = Meals(support: folder()) { nil }
+        let fresh = Meals(support: folder(), saved: { nil }, savedStore: { nil })
         let before = try XCTUnwrap(fresh.store?.snapshot)
         for bad in [Data(header), whole.dropLast(100), Data("not a diary".utf8), Data()] {
             let broken = folder()
@@ -196,7 +196,7 @@ final class StoreTests: XCTestCase {
         }
 
         // The demo's invented meals stay out of the person's own diary.
-        let own = Meals(support: folder()) { (URL(string: "made-up://host")!, "made-up") }
+        let own = Meals(support: folder(), saved: { (URL(string: "made-up://host")!, "made-up") }, savedStore: { nil })
         XCTAssertFalse(own.importDiary(from: file))
         XCTAssertEqual(own.problem, DiaryFileError.demo.errorDescription)
         XCTAssertEqual(own.store?.snapshot, Snapshot())

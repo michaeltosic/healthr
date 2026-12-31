@@ -11,6 +11,17 @@
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>org.healthr.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>healthr</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -31,6 +42,6 @@
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>healthr saves the meals you log, with their calories, protein, carbs and fat.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Reach your own Hermes to read meals.</string>
+	<string>Reach your own Hermes to read meals, and your own store to copy your diary.</string>
 </dict>
 </plist>
