@@ -260,7 +260,7 @@ final class ProfileTests: XCTestCase {
         }
     }
 
-    /// Intent: the task "Tidy Chats and Profile": the list names a copy by the person's words, not the app's mark.
+    /// Intent, from the first review of Chats: the list names a copy by the person's words, not the app's mark.
     /// The previews are Hermes 1.0.8's, which has spaces for line breaks and stops after 60 characters.
     func testAnUntitledCopyIsListedByItsWords() {
         for (preview, name) in [
@@ -303,7 +303,7 @@ final class ProfileTests: XCTestCase {
         XCTAssertTrue(meals.profile.knowsChats && meals.profile.knowsProfile)
     }
 
-    // MARK: Intents of the task "Tidy Chats and Profile after the first review"
+    // MARK: Intents from the first review of Chats and Profile
 
     /// The conversation of the Chat card is told apart, so that it opens there. One of another phone shows
     /// words without their form, and an answer in it knows the goal and the meals.
@@ -373,7 +373,8 @@ final class ProfileTests: XCTestCase {
         await second.value
     }
 
-    /// The rows are those of routines made on a Hermes 1.0.8, one of each kind, after some had run.
+    /// Rows of routines made on a Hermes 1.0.8, cut to the fields the app reads. The last results of the
+    /// weigh-in and the month review are set by hand, to two of the values its source writes.
     func testRoutinesAreSaidInWords() async throws {
         let meals = connected(Recorded(replies: ["/api/jobs": (200, #"""
         {"jobs":[
