@@ -8,6 +8,7 @@ What Apple asks of a first TestFlight build, read from Apple's pages on 31 Decem
 - `ITSAppUsesNonExemptEncryption` is No: healthr uses only the encryption built into iOS (HTTPS and the Keychain), so no export documents are needed.
 - `healthr/PrivacyInfo.xcprivacy`: no tracking, no collected data, and UserDefaults with reason CA92.1.
 - A purpose text for Apple Health reading and writing, camera, microphone, speech recognition and the local network.
+- The `fetch` background mode and its task identifier, which meal reminders use to reschedule. Local notifications need no purpose text.
 - [PRIVACY.md](../PRIVACY.md), which the app also shows.
 - Built with the iOS 27 SDK. Apple's minimum for uploads is Xcode 26.
 
@@ -18,7 +19,7 @@ What Apple asks of a first TestFlight build, read from Apple's pages on 31 Decem
 3. Create the app record in App Store Connect: name, primary language, bundle identifier and SKU. The name must not be in use by another app.
 4. Archive with your team and upload. Each further upload needs a higher build number (`CURRENT_PROJECT_VERSION`).
 5. Create an internal testing group and add yourself. Internal testers need no Beta App Review. A build runs for 90 days.
-6. On the iPhone, check what the simulator cannot: Apple Health reading, writing and background delivery, the camera and barcodes, speaking, and exporting and importing the diary through Files.
+6. On the iPhone, check what the simulator cannot: Apple Health reading, writing and background delivery, the camera and barcodes, speaking, meal reminders with the app closed, and exporting and importing the diary through Files.
 
 ## Before testers outside your own team, or the App Store
 
