@@ -144,6 +144,7 @@ struct ParetoChart: View {
         }
         .chartYScale(domain: 0...(small ? (found.bars.first?.share ?? 1) * 100 : 112))
         .chartYAxis(.hidden)
+        .chartXAxis(small ? .hidden : .automatic)
     }
 
     private func amount(_ value: Double) -> String {
@@ -153,6 +154,30 @@ struct ParetoChart: View {
         case .weight: return String(format: "%.1f kg", value)
         default: return metric.text(value)
         }
+    }
+}
+
+/// A label under each bar of a small chart, on as many lines as it takes to show every label in full.
+/// A chart's own axis cuts them off instead.
+struct BarLabels: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let width = proposal.width ?? sizes.reduce(0) { $0 + $1.width }
+        return CGSize(width: width, height: CGFloat(lines(sizes, width)) * (sizes.map(\.height).max() ?? 0))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let lines = lines(sizes, bounds.width), height = sizes.map(\.height).max() ?? 0
+        for (index, label) in subviews.enumerated() {
+            label.place(at: CGPoint(x: bounds.minX + bounds.width * (CGFloat(index) + 0.5) / CGFloat(subviews.count),
+                                    y: bounds.minY + CGFloat(index % lines) * height), anchor: .top, proposal: .unspecified)
+        }
+    }
+
+    private func lines(_ sizes: [CGSize], _ width: CGFloat) -> Int {
+        guard width > 0, let widest = sizes.map(\.width).max() else { return 1 }
+        return max(1, Int(((widest + 2) * CGFloat(sizes.count) / width).rounded(.up)))
     }
 }
 
@@ -184,12 +209,26 @@ struct BlockView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func caption(_ text: String) -> some View {
-        Text(text).font(.caption).foregroundStyle(.secondary)
+    private func caption(_ text: String, _ font: Font = .caption) -> some View {
+        Text(text).font(font).foregroundStyle(.secondary)
     }
 
     /// A number as today's value, its trend or its Pareto.
-    private func face(_ metric: Metric, _ face: String) -> some View {
+    @ViewBuilder private func face(_ metric: Metric, _ face: String) -> some View {
+        if compact && face == "pareto" {
+            // A widget's height is fixed, so the number gets smaller, and then the text, until every word fits.
+            let fits: [(DynamicTypeSize, Double)] = DynamicTypeSize.allCases.filter { $0 <= type }.reversed().flatMap { [($0, 1), ($0, 0.7)] } + [(.xSmall, 0.5)]
+            ViewThatFits(in: .vertical) {
+                ForEach(Array(fits.enumerated()), id: \.offset) { _, fit in
+                    drawn(metric, face, scale: fit.1).dynamicTypeSize(fit.0)
+                }
+            }
+        } else {
+            drawn(metric, face)
+        }
+    }
+
+    private func drawn(_ metric: Metric, _ face: String, scale: Double = 1) -> some View {
         let values = figures.values(metric)
         return VStack(alignment: .leading, spacing: compact ? 2 : 6) {
             caption(face == "today" ? metric.title : "\(metric.title) · \(face == "trend" ? "14 days" : "Pareto")")
@@ -211,9 +250,19 @@ struct BlockView: View {
                 if let note = paretoNote(metric, found, 14, figures) {
                     Text(note).font(.caption)
                 } else {
-                    number("\(topShare(found).percent)%", metric)
-                    caption("of the gap: \(topShare(found).names)")
-                    ParetoChart(metric: metric, found: found, small: true).frame(maxHeight: 64).accessibilityHidden(true)
+                    let top = topShare(found)
+                    if compact {
+                        Text("\(Text("\(top.percent)%").font(.system(size: numberSize * scale, weight: .light)).foregroundStyle(metric.color)) of the gap: \(top.names)")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        number("\(top.percent)%", metric)
+                        caption("of the gap: \(top.names)")
+                    }
+                    ParetoChart(metric: metric, found: found, small: true)
+                        .frame(minHeight: 4, idealHeight: compact ? 12 : 48, maxHeight: 48).accessibilityHidden(true)
+                    BarLabels {
+                        ForEach(Array(found.bars.enumerated()), id: \.offset) { caption($1.label, .caption2) }
+                    }.accessibilityHidden(true)
                 }
                 UncountedNote(count: figures.uncounted(on: figures.days(behind: metric, face: face, last: 14)))
             } else {
