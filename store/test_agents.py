@@ -7,10 +7,12 @@ import hashlib
 import hmac
 import http.server
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
 import urllib.parse
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -299,6 +301,27 @@ class Agents(unittest.TestCase):
         version = self.send("entries", MEAL, data)["versions"][f"entries/{MEAL}"]
         answer = self.call(self.agent(), "correct_entry", id=MEAL, version=version, words="x")
         self.assertIn("corrected", answer.json()["error"])
+
+    def test_a_store_made_before_agents_knows_which_meals_the_person_corrected(self):
+        data = meal()
+        data["meal"].append({**data["meal"][0], "time": NOON + 60})
+        with tempfile.TemporaryDirectory() as folder:
+            # The tables as the store first made them.
+            old = sqlite3.connect(Path(folder) / "store.sqlite")
+            old.executescript("""
+                CREATE TABLE keys(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, hash TEXT UNIQUE NOT NULL,
+                    created REAL NOT NULL);
+                CREATE TABLE records(n INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, id TEXT NOT NULL,
+                    data TEXT NOT NULL, deleted REAL, UNIQUE(kind, id));
+                CREATE TABLE changes(n INTEGER PRIMARY KEY AUTOINCREMENT,
+                    record INTEGER NOT NULL REFERENCES records(n) ON DELETE CASCADE,
+                    before TEXT, after TEXT, maker TEXT NOT NULL, at REAL NOT NULL);
+            """)
+            old.execute("INSERT INTO records(kind, id, data) VALUES('entries', ?, ?)", (MEAL, json.dumps(data)))
+            old.commit()
+            old.close()
+            _, version, corrected = Store(folder).record("entries", MEAL)
+            self.assertEqual((version, corrected), (1, True))
 
     def test_a_counted_meal_the_store_no_longer_has_is_taken_back_with_its_maker(self):
         # What a phone holds after a store is put back from before an agent added a meal.

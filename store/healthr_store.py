@@ -132,6 +132,9 @@ class Store:
             self.id = db.execute("SELECT value FROM meta WHERE key='store'").fetchone()[0]
 
     def _upgrade(self, db):
+        # One transaction, so that columns never appear without the marks that go with them.
+        db.execute("BEGIN IMMEDIATE")
+        unmarked = "corrected" not in {row[1] for row in db.execute("PRAGMA table_info(records)")}
         for table, columns in ADDED.items():
             have = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
             for column in columns:
@@ -139,6 +142,11 @@ class Store:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         # Every record needs a version above 0. n is never above the newest change, so a mark stays ahead.
         db.execute("UPDATE records SET version=n WHERE version=0")
+        if unmarked:
+            for n, kind, rid, data in db.execute("SELECT n, kind, id, data FROM records").fetchall():
+                if _already_corrected(kind, rid, data):
+                    db.execute("UPDATE records SET corrected=1 WHERE n=?", (n,))
+        db.execute("COMMIT")
 
     @contextlib.contextmanager
     def _open(self):

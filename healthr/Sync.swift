@@ -263,6 +263,13 @@ extension LocalStore {
         // and what this phone already had is sent again.
         state.sent = state.sent.filter { have.contains($0.key) }
         for key in state.sent.keys where !new.contains(key) { state.sent[key] = "" }
+        // A record this phone saw a newer version of and no longer holds was removed here: a store put back from
+        // before that has it again, so the removal goes out again. Health days are never in the diary.
+        let present = snapshot.recordKeys
+        for record in records where record.json != nil && record.kind != "health"
+            && !new.contains(record.key) && !present.contains(record.key) {
+            state.sent[record.key] = ""
+        }
         state.removed = state.removed.filter { have.contains($0.key) }
         state.store = store
         state.read = true

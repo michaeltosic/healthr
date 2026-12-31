@@ -5,15 +5,25 @@ struct AgentCard: View {
     let meals: Meals
     let accent: Color
     @State private var words = ""
+    @State private var textHeight: CGFloat = 0
 
     var body: some View {
         if let card = meals.store?.snapshot.agentCard {
             VStack(alignment: .leading, spacing: 8) {
                 Text(card.by ?? "").font(.caption).foregroundStyle(.secondary)
-                Text(card.question ?? card.result ?? "").font(.headline).fixedSize(horizontal: false, vertical: true)
-                if let detail = card.detail {
-                    Text(detail).font(.callout).fixedSize(horizontal: false, vertical: true)
+                // The dock does not scroll, so a long text does, and the buttons below it stay in view.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(card.question ?? card.result ?? "").font(.headline)
+                        if let detail = card.detail { Text(detail).font(.callout) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(onAppear: true)
+                .frame(height: min(textHeight, 240))
+                .id(card.id)
                 if card.question == nil {
                     button("Got it", card, filled: true)
                 } else if let choices = card.choices {

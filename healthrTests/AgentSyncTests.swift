@@ -115,6 +115,20 @@ final class AgentSyncTests: XCTestCase {
         XCTAssertTrue(try first.waiting().isEmpty)
     }
 
+    func testARemovalGoesOutAgainToAStorePutBackFromBeforeIt() async throws {
+        var store = try await connected()
+        store.remove(entry: try XCTUnwrap(UUID(uuidString: meal)))
+        // The store confirmed the removal, at version 9.
+        store.sent(try store.waiting(), versions: ["entries/" + meal: 9])
+        XCTAssertTrue(try store.waiting().isEmpty)
+        // Put back, it holds the meal again.
+        try store.restore(try await records(), from: "first")
+        let again = try XCTUnwrap(try store.waiting().first { $0.key == "entries/" + meal })
+        XCTAssertNil(again.json)
+        XCTAssertEqual(again.base, 9)
+        XCTAssertTrue(store.snapshot.entries.isEmpty)
+    }
+
     func testAStorePutBackFromABackupIsReadWholeAndGetsBackWhatItLost() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try FileManager.default.removeItem(at: folder) }
