@@ -11,9 +11,10 @@ Camera, microphone and speech: used when you take a meal photo, read a barcode o
 What leaves your device:
 - A barcode you read is sent to Open Food Facts to look the product up.
 - If you connect your own Hermes, meal photos and sentences go to it, and from there to wherever its model runs.
+- If you connect your own home store, a copy of your diary goes to it, without meal photos: your meals and the words you logged them with, goals, cards, Home and the foods and amounts you use. Of your Apple Health numbers it gets only daily values of the ones you switch on under "Send to your home store". All of these start off.
 - A diary you export is a file you choose where to put. It is not encrypted.
 
-Deleting the app removes what it keeps on your device. Meals it wrote to Apple Health stay there until you delete them in the Health app.
+Deleting the app removes what it keeps on your device. Meals it wrote to Apple Health stay there until you delete them in the Health app. A home store keeps its copy. A meal you delete in the app is deleted from the store 30 days later, once the app has reached it.
 
 healthr is not a medical device. Check with a doctor before you make health decisions.
 
