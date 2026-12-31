@@ -654,11 +654,7 @@ final class HostChat {
             .sorted { $0.time > $1.time }.prefix(30))
     }
 
-    /// Food and goals only: Apple Health numbers are never put into it.
     private func prompt(_ shown: [Entry], now: Date = Date()) -> String {
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.dateFormat = "EEE d MMM HH:mm"
         var lines = [
             "You are \(name), the host of one person's food diary in the app healthr. Use no tools. Answer in "
                 + "\(meals.hostReader?.language ?? "English"), in at most three short sentences; the first is the answer. "
@@ -672,8 +668,23 @@ final class HostChat {
             BlockPrompt.text,
             #"When the person asks for a different goal, add "goal":{"kcal":0,"protein":0,"carbs":0,"fat":0}, a full day "#
                 + "in kcal and grams whose energy adds up.",
-            "Now: \(format.string(from: now)).",
         ]
+        lines.append(diary(shown, now: now))
+        if let card = talk.card {
+            lines.append("Your card that is still open: \(key(card)). If their words change it, send the card as it should be.")
+        }
+        if !talk.declined.isEmpty { lines.append("They said no to: \(talk.declined.joined(separator: "; ")).") }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The goal and the numbered meals: what an answer about the person's food needs. Apple Health numbers
+    /// are never put into it.
+    func diary(_ shown: [Entry]? = nil, now: Date = Date()) -> String {
+        let shown = shown ?? recentMeals(now: now)
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "EEE d MMM HH:mm"
+        var lines = ["Now: \(format.string(from: now))."]
         if let snapshot = meals.store?.snapshot, let goal = snapshot.goal(on: now) {
             let goal = Macros(values: goal.values)
             let left = goal - snapshot.eaten(on: now)
@@ -696,10 +707,6 @@ final class HostChat {
                 } ?? "")
         }
         if shown.isEmpty { lines.append("None.") }
-        if let card = talk.card {
-            lines.append("Your card that is still open: \(key(card)). If their words change it, send the card as it should be.")
-        }
-        if !talk.declined.isEmpty { lines.append("They said no to: \(talk.declined.joined(separator: "; ")).") }
         return lines.joined(separator: "\n")
     }
 }

@@ -20,8 +20,7 @@ struct HostProfileSections: View {
                 if let skills = profile.skills { list(skills) }
                 if let toolsets = profile.toolsets { list(toolsets) }
                 if profile.loading { ProgressView("Asking \(meals.host.name)…") }
-                if !profile.loading && profile.models == nil && profile.routines == nil && profile.skills == nil
-                    && profile.problem == nil {
+                if profile.knowsProfile && profile.models == nil && profile.routines == nil && profile.skills == nil {
                     Text("This host offers no model list, routines or skills.").foregroundStyle(.secondary)
                 }
                 if let problem = profile.problem { Text(problem) }
@@ -33,7 +32,7 @@ struct HostProfileSections: View {
         }
     }
 
-    @ViewBuilder private func model(_ models: [ModelChoice]) -> some View {
+    @ViewBuilder private func model(_ providers: [ModelProvider]) -> some View {
         Text("Model for this app’s answers").font(.headline)
         Picker("Model", selection: Binding(
             get: { meals.host.choice.picked },
@@ -43,7 +42,11 @@ struct HostProfileSections: View {
                 meals.host.choose(next)
             })) {
             Text("The profile’s default").tag(ModelChoice?.none)
-            ForEach(models, id: \.self) { Text("\($0.model) (\($0.provider))").tag(ModelChoice?.some($0)) }
+            ForEach(providers, id: \.models) { provider in
+                Section(provider.name) {
+                    ForEach(provider.models, id: \.self) { Text($0.model).tag(ModelChoice?.some($0)) }
+                }
+            }
         }
         .pickerStyle(.menu).frame(minHeight: 44)
         Text("Meals are still read with the default, and the profile is not changed.")
@@ -63,18 +66,24 @@ struct HostProfileSections: View {
         ForEach(routines) { routine in
             VStack(alignment: .leading, spacing: 4) {
                 Text(routine.name)
-                Text([routine.schedule, routine.paused ? "paused" : routine.next.map { "next \(when($0))" },
-                      routine.last.map { "last \(when($0))" + (routine.lastStatus.map { ", \($0)" } ?? "") } ?? "never run"]
-                    .compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button(routine.paused ? "Resume" : "Pause") {
-                        Task { await meals.profile.act(routine.paused ? .resume : .pause, on: routine) }
+                Group {
+                    Text(routine.schedule)
+                    if routine.finished { Text("Finished") } else if routine.paused { Text("Paused") }
+                    else if let next = routine.next { Text("Next run \(when(next))") }
+                    if let last = routine.last {
+                        Text("Last run \(when(last))" + (routine.trouble.map { ": \($0)" } ?? ""))
                     }
-                    .accessibilityLabel("\(routine.paused ? "Resume" : "Pause") \(routine.name)")
-                    Button("Run now") { running = routine }.accessibilityLabel("Run \(routine.name) now")
+                }.font(.caption).foregroundStyle(.secondary)
+                if !routine.finished {
+                    HStack {
+                        Button(routine.paused ? "Resume" : "Pause") {
+                            Task { await meals.profile.act(routine.paused ? .resume : .pause, on: routine) }
+                        }
+                        .accessibilityLabel("\(routine.paused ? "Resume" : "Pause") \(routine.name)")
+                        Button("Run now") { running = routine }.accessibilityLabel("Run \(routine.name) now")
+                    }
+                    .buttonStyle(.bordered).frame(minHeight: 44).disabled(meals.profile.loading)
                 }
-                .buttonStyle(.bordered).frame(minHeight: 44).disabled(meals.profile.loading)
             }
         }
     }
@@ -110,7 +119,9 @@ struct HostChats: View {
     let meals: Meals
     let accent: Color
     let background: Color
+    let openTalk: () -> Void
     @State private var telegram = ""
+    @State private var asksTelegram = false
 
     var body: some View {
         let profile = meals.profile!
@@ -137,39 +148,50 @@ struct HostChats: View {
         if let chats = profile.chats {
             if chats.isEmpty { Text("No chats of yours yet.").foregroundStyle(.secondary) }
             ForEach(chats) { chat in
-                Button { Task { await profile.open(chat) } } label: {
+                Button { if profile.isCurrent(chat) { openTalk() } else { Task { await profile.open(chat) } } } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(chat.title.isEmpty ? ChatCopy.split(chat.preview).words : chat.title).lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        Text([chat.sourceName, chat.lastActive.map(when)].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary)
+                        Text(chat.name).lineLimit(2).multilineTextAlignment(.leading)
+                        HStack {
+                            Text(chat.sourceName)
+                            Spacer()
+                            if let date = chat.lastActive { Text(when(date)) }
+                        }.font(.caption).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 6)
                     .background(background, in: RoundedRectangle(cornerRadius: 18))
                 }.buttonStyle(.plain)
             }
-        } else if profile.loading {
-            ProgressView("Asking \(meals.host.name)…")
-        } else if profile.problem == nil {
+            if profile.problem == nil { telegramChats }
+        } else if profile.knowsChats {
             Text("This host lists no chats.").foregroundStyle(.secondary)
+        } else if profile.problem == nil {
+            ProgressView("Asking \(meals.host.name)…")
         }
         if let problem = profile.problem {
             Text(problem)
             Button("Try again") { Task { await profile.loadChats() } }.frame(minHeight: 44)
         }
-        Text("Your Telegram user ID").font(.headline)
-        TextField("Such as 123456789", text: $telegram)
-            .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
-        if telegram != meals.host.choice.telegram ?? "" {
-            Button("Show my Telegram chats") {
-                var next = meals.host.choice
-                next.telegram = telegram.isEmpty ? nil : telegram
-                meals.host.choose(next)
-            }.frame(minHeight: 44)
-        }
-        Text("Hermes does not say which chats are yours. Shown are this app’s, those typed on the Hermes computer, and Telegram’s under this ID. None is kept on this phone.")
-            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private var telegramChats: some View {
+        DisclosureGroup("Your Telegram chats", isExpanded: $asksTelegram) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Your Telegram user ID")
+                TextField("Such as 123456789", text: $telegram)
+                    .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                if telegram != meals.host.choice.telegram ?? "" {
+                    Button(telegram.isEmpty ? "Hide my Telegram chats" : "Show my Telegram chats") {
+                        var next = meals.host.choice
+                        next.telegram = telegram.isEmpty ? nil : telegram
+                        meals.host.choose(next)
+                        asksTelegram = false
+                    }.frame(minHeight: 44)
+                }
+                Text("Hermes does not say which chats are yours. Shown are this app’s, those typed on the Hermes computer, and Telegram’s under this ID. None is kept on this phone.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.padding(.top, 8)
+        }.frame(minHeight: 44)
     }
 
     @ViewBuilder private func open(_ chat: HermesChat) -> some View {
