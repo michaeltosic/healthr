@@ -194,6 +194,10 @@ class Day(unittest.TestCase):
             self.assertIn(f"name: {name}", text)
             self.assertEqual(self.client.get(f"/v1/agent/skills/{name}", headers=robin).text, text)
         self.assertEqual(self.client.get("/v1/agent/skills/set-a-goal").status_code, 401)
+        # One read of the guide is enough: a fresh agent has at most 8 calls for the day and its three writes.
+        guide = self.client.get("/v1/agent/guide", headers=robin).text
+        for heading in ("Advise before a meal", "Set a goal with the person", "Write an insight"):
+            self.assertIn(f"### {heading}\n\n1. Call", guide)
 
     def test_a_refused_change_of_number_points_to_offer_block(self):
         robin = self.agent()

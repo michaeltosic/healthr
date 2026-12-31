@@ -995,9 +995,10 @@ GUIDE = "\n".join([
     "write advice and write insights. Apple Health numbers, goals, advice and insights start off; a refusal names "
     "the switch to ask for. There are no photos here: they stay on the person's iPhone.", "",
     "## Skills", "",
-    "How to do the three things well. Read one before you do it, as the resource healthr://skills/<name> or "
-    "GET /v1/agent/skills/<name>.", "",
-    *[f"- {name}: {skill['description']}" for name, skill in skills().items()], "",
+    "How to do three things well. They are here in full, so there is nothing more to fetch; each is also the "
+    "resource healthr://skills/<name> and GET /v1/agent/skills/<name>.", "",
+    # Without its front matter, and one level under this section.
+    *[re.sub(r"^# ", "### ", skill["text"].split("---\n", 2)[2].strip()) + "\n" for skill in skills().values()],
     "## Good to know", "",
     "- A meal's numbers come from the iPhone's food table. Name a food as plainly as a food table would "
     "(\"rice\", \"chicken breast\"); a new one counts once the iPhone has opened.",
