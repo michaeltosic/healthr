@@ -161,23 +161,20 @@ struct ParetoChart: View {
 /// A chart's own axis cuts them off instead.
 struct BarLabels: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let width = proposal.width ?? sizes.reduce(0) { $0 + $1.width }
-        return CGSize(width: width, height: CGFloat(lines(sizes, width)) * (sizes.map(\.height).max() ?? 0))
+        let label = largest(subviews), width = proposal.width ?? label.width * CGFloat(subviews.count)
+        return CGSize(width: width, height: CGFloat(labelLines(subviews.count, widest: label.width, in: width)) * label.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let lines = lines(sizes, bounds.width), height = sizes.map(\.height).max() ?? 0
+        let size = largest(subviews), lines = labelLines(subviews.count, widest: size.width, in: bounds.width)
         for (index, label) in subviews.enumerated() {
             label.place(at: CGPoint(x: bounds.minX + bounds.width * (CGFloat(index) + 0.5) / CGFloat(subviews.count),
-                                    y: bounds.minY + CGFloat(index % lines) * height), anchor: .top, proposal: .unspecified)
+                                    y: bounds.minY + CGFloat(index % lines) * size.height), anchor: .top, proposal: .unspecified)
         }
     }
 
-    private func lines(_ sizes: [CGSize], _ width: CGFloat) -> Int {
-        guard width > 0, let widest = sizes.map(\.width).max() else { return 1 }
-        return max(1, Int(((widest + 2) * CGFloat(sizes.count) / width).rounded(.up)))
+    private func largest(_ subviews: Subviews) -> CGSize {
+        subviews.map { $0.sizeThatFits(.unspecified) }.reduce(.zero) { CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height)) }
     }
 }
 
@@ -217,7 +214,8 @@ struct BlockView: View {
     @ViewBuilder private func face(_ metric: Metric, _ face: String) -> some View {
         if compact && face == "pareto" {
             // A widget's height is fixed, so the number gets smaller, and then the text, until every word fits.
-            let fits: [(DynamicTypeSize, Double)] = DynamicTypeSize.allCases.filter { $0 <= type }.reversed().flatMap { [($0, 1), ($0, 0.7)] } + [(.xSmall, 0.5)]
+            let fits: [(DynamicTypeSize, Double)] = DynamicTypeSize.allCases.filter { $0 <= type }.reversed()
+                .flatMap { [($0, 1), ($0, 0.7)] } + [(.xSmall, 0.5)]
             ViewThatFits(in: .vertical) {
                 ForEach(Array(fits.enumerated()), id: \.offset) { _, fit in
                     drawn(metric, face, scale: fit.1).dynamicTypeSize(fit.0)
