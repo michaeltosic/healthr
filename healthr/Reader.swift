@@ -108,6 +108,8 @@ struct HermesReader: MealReader {
     var lines: HermesLines = hermesLines
     /// Hermes takes any name; other hosts need the one they list.
     var model = "hermes-agent"
+    /// The person's pick for answers. Meals are still read with the model checked for sight.
+    var picked: ModelChoice?
 
     func read(_ input: MealInput) async throws -> [Food] {
         let shape = #"Use no tools. Answer with JSON only, in this shape: {"foods":[{"name":"...","grams":0}]}"#
@@ -155,14 +157,16 @@ struct HermesReader: MealReader {
 
     /// The first model the host lists, or nil when it lists none.
     func listedModel() async -> String? {
-        guard let data = try? await perform(request("GET", "v1/models")),
+        guard let data = try? await perform(request(.models)),
               let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return (reply["data"] as? [[String: Any]])?.first?["id"] as? String
     }
 
-    func request(_ method: String, _ path: String) -> URLRequest {
-        var request = URLRequest(url: address.appending(path: path))
-        request.httpMethod = method
+    func request(_ route: HermesRoute) -> URLRequest {
+        var url = address.appending(path: route.path)
+        if !route.query.isEmpty { url.append(queryItems: route.query) }
+        var request = URLRequest(url: url)
+        request.httpMethod = route.method
         request.timeoutInterval = TimeInterval(timeLimit.components.seconds) + 1
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         return request
@@ -171,7 +175,7 @@ struct HermesReader: MealReader {
     func ask(_ system: String, _ content: Any) async throws -> String {
         // Without an id of its own, Hermes continues the chat that began with the same words.
         let id = "healthr-" + UUID().uuidString
-        var request = request("POST", "v1/chat/completions")
+        var request = request(.completions)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(id, forHTTPHeaderField: "X-Hermes-Session-Id")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
@@ -190,8 +194,9 @@ struct HermesReader: MealReader {
     }
 
     private func delete(_ id: String) async {
+        guard let chat = HermesID(id) else { return await chats.remove(id) }
         do {
-            _ = try await perform(request("DELETE", "api/sessions/\(id)"))
+            _ = try await perform(request(.deleteChat(chat)))
         } catch ReaderError.refused(404) {
         } catch {
             return
@@ -199,7 +204,7 @@ struct HermesReader: MealReader {
         await chats.remove(id)
     }
 
-    private func perform(_ request: URLRequest) async throws -> Data {
+    func perform(_ request: URLRequest) async throws -> Data {
         let send = send, limit = timeLimit
         do {
             let (data, response) = try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
