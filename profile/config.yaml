@@ -28,10 +28,3 @@ auxiliary:
 gateway:
   strict: true
   trust_recent_files: false
-# The app's tools, for those who run a home store. Off until you switch it on.
-mcp_servers:
-  healthr:
-    url: "${HEALTHR_STORE_URL}/mcp"
-    headers:
-      Authorization: "Bearer ${HEALTHR_AGENT_KEY}"
-    enabled: false

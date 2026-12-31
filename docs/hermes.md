@@ -1,6 +1,6 @@
 # Give healthr a Hermes
 
-A Hermes is an agent that runs on your own computer. Connected to healthr, it reads meal photos and sentences, answers questions, and offers corrections, goals and blocks that count only when you say yes. This guide sets one up with the ready profile in [`profile/`](../profile). You need the iPhone and this Hermes, and no [home store](../README.md#your-own-store).
+A Hermes is an agent that runs on your own computer. Connected to healthr, it reads meal photos and sentences, answers questions, and offers corrections, goals and blocks that count only when you say yes. This guide sets one up with the ready profile in [`profile/`](../profile). You need only the iPhone and this Hermes.
 
 ## You need
 
@@ -21,7 +21,7 @@ hermes profile install healthr/profile --name juno
 
 `juno` is the name your Hermes knows this profile by; choose your own, in lower case, and use it in every command below. The app has its own name field for the host, under the profile.
 
-The profile holds a short character, six skills and the lines in `config.yaml` that switch tools off. It holds no key, model, memory or rules.
+The profile holds a short character, six skills and the lines in `config.yaml` that switch tools off. It holds no key, model, memory or rules. The app tells the host to answer without tools, so what you see in the app comes mostly from the character.
 
 ## 3. Pick a model
 
@@ -99,27 +99,3 @@ hermes profile update juno
 ```
 
 The update replaces the character, the skills and the manifest, and keeps your `config.yaml` (your model and switches), your `.env`, your conversations and the profile's name. So a later change to the switches in `config.yaml` reaches you only with `hermes profile update juno --force-config`, after which you pick the model again.
-
-## With a home store
-
-This part is optional. The app's own questions and cards work without it. The skills' tools, and the app's MCP connection, need a [home store](../README.md#your-own-store): through it the Hermes reads the diary, writes advice and insights and, with the switch for it, sees your Apple Health numbers, also in chats outside the app.
-
-1. In healthr, connect your store, then add an agent under **Agents** in the profile and copy its key.
-2. Add to the profile's `.env`:
-
-   ```
-   HEALTHR_STORE_URL=the store's address, without a path
-   HEALTHR_AGENT_KEY=the agent's key
-   ```
-
-3. Switch the connection on, then stop the gateway and start it again as in step 4:
-
-   ```sh
-   hermes -p juno config set mcp_servers.healthr.enabled true
-   ```
-
-The Hermes then also has these, the store's tools each limited by the agent's switches in the app:
-
-- From the store: `today`, `plate_check`, `propose_goal`, `write_advice`, `write_insight`, `read_days`, `read_events`, `read_blocks`, `add_entry`, `correct_entry`, `comment`, `put_card`, `read_card`, `offer_block`, `change_block`, `remove_block` and `undo`.
-- To read the store's guide and skills: `list_resources` and `read_resource`.
-- From Hermes, to look these up: `tool_search`, `tool_describe` and `tool_call`.

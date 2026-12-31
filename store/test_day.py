@@ -186,9 +186,8 @@ class Day(unittest.TestCase):
         robin = self.agent()
         listed = self.mcp(robin, "resources/list").json()["result"]["resources"]
         self.assertEqual([r["uri"] for r in listed],
-                         ["healthr://guide", "healthr://skills/advise-before-a-meal", "healthr://skills/cards-and-blocks",
-                          "healthr://skills/find-a-health-pattern", "healthr://skills/log-a-meal",
-                          "healthr://skills/set-a-goal", "healthr://skills/write-an-insight"])
+                         ["healthr://guide", "healthr://skills/advise-before-a-meal", "healthr://skills/set-a-goal",
+                          "healthr://skills/write-an-insight"])
         for resource in listed[1:]:
             text = self.mcp(robin, "resources/read", {"uri": resource["uri"]}).json()["result"]["contents"][0]["text"]
             name = resource["uri"].rsplit("/", 1)[1]

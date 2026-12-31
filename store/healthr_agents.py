@@ -63,7 +63,7 @@ RIGHT_NAMES = {"read": "Read", "comment": "Comment", "correct": "Correct", "add_
 OPEN_CARDS = 10
 # The longest sentence each place in the app is made for.
 TEXT_LIMIT = 200
-SKILLS = Path(__file__).resolve().parent.parent / "profile" / "skills"
+SKILLS = Path(__file__).resolve().parent / "skills"
 UNKNOWN_KEY = ("This key is switched off or unknown. In healthr, open the profile, then Agents: ask the person to "
                "switch Connected on, or to add an agent. Send the key as the header Authorization: Bearer <key>.")
 INSTRUCTIONS = (
@@ -891,7 +891,7 @@ class Door:
 
 @functools.cache
 def skills():
-    """The ready profile's skills by name, which the interface serves as they are."""
+    """The store's skills by name, which the interface serves as they are."""
     found = {}
     for file in sorted(SKILLS.glob("*/SKILL.md")):
         text = file.read_text(encoding="utf-8")
@@ -1067,7 +1067,7 @@ GUIDE = "\n".join([
     "write advice and write insights. Apple Health numbers, goals, advice and insights start off; a refusal names "
     "the switch to ask for. There are no photos here: they stay on the person's iPhone.", "",
     "## Skills", "",
-    "How to do six things well. They are here in full, so there is nothing more to fetch; each is also the "
+    "How to do three things well. They are here in full, so there is nothing more to fetch; each is also the "
     "resource healthr://skills/<name> and GET /v1/agent/skills/<name>.", "",
     # Without its front matter, and one level under this section.
     *[re.sub(r"^# ", "### ", skill["text"].split("---\n", 2)[2].strip()) + "\n" for skill in skills().values()],
