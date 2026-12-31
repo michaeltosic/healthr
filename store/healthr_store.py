@@ -109,7 +109,7 @@ def _already_corrected(kind, rid, data):
     held = json.loads(data)
     if kind == "blocks":
         return rid in healthr_agents.FIRST_HOME and held != healthr_agents.FIRST_HOME[rid]
-    return kind == "entries" and any(_agent_of(v["makerID"]) is None for v in (held.get("meal") or [])[1:])
+    return kind == "entries" and any(_agent_of(v.get("makerID", "")) is None for v in (held.get("meal") or [])[1:])
 
 
 def _same(one, other):
@@ -343,9 +343,9 @@ class Store:
                            (key.id, corrected, record))
         elif row is None:
             # Counting a meal the store lost leaves its maker the one the meal names.
-            last = json.loads(data)["meal"][-1]
+            last = (json.loads(data).get("meal") or [{}])[-1]
             db.execute("UPDATE records SET agent=?, by=? WHERE n=?",
-                       (_agent_of(last["makerID"]), last.get("by"), record))
+                       (_agent_of(last.get("makerID", "")), last.get("by"), record))
         return change
 
     def agent_write(self, db, key, kind, rid, data):
