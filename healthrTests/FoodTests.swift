@@ -79,6 +79,26 @@ final class FoodTests: XCTestCase {
         }
     }
 
+    /// The reported bug: a photo draft showed 62 kcal and 4 g protein, because one word for a cut or colour
+    /// lost the whole food. Expected by hand from the table's rows: 192 + 32 + 15 + 15 + 13 kcal.
+    func testAPhotoDraftWithCutWordsIsCountedWhole() throws {
+        let foods = [Food(name: "diced chicken breast", grams: 140), Food(name: "cauliflower", grams: 90),
+                     Food(name: "cherry tomatoes", grams: 70), Food(name: "red onion", grams: 45),
+                     Food(name: "green bell pepper", grams: 35)]
+        let table = try table()
+        let plate = Plate(items: foods.map { table.item($0, memory: FoodMemory(), known: []) })
+        XCTAssertEqual(plate.items.filter { $0.food == nil }.map(\.name), [])
+        XCTAssertEqual(plate.values["kcal"], 267)
+        XCTAssertEqual(plate.values["protein"], 47)
+    }
+
+    /// The person's correction wins over the guarded lookup of a name with a cut word.
+    func testATaughtFoodWinsWithACutWordToo() throws {
+        let memory = remembering("bell pepper", "G542100")
+        XCTAssertEqual(try best("bell pepper", memory: memory), "Sweet pepper yellow, raw")
+        XCTAssertEqual(try best("sliced bell pepper", memory: memory), "Sweet pepper yellow, raw")
+    }
+
     func testAMatchOffersOtherRowsForCorrection() throws {
         guard case .found(let food, let close) = try table().match("banana") else { return XCTFail() }
         XCTAssertEqual(close.first?.name, "Banana dried")
