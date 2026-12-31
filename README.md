@@ -46,15 +46,19 @@ You also choose which numbers may go to [your own store](#your-own-store); all s
 
 The way meals are saved to Apple Health is adapted from [Health Nutrition](licenses/Health-Nutrition-NOTICE.txt) (Apache-2.0, `licenses/Health-Nutrition-Apache-2.0.txt`), and the syncing from macros (MIT, `licenses/macros-MIT.txt`).
 
-## Reading meals with your Hermes
+## Your Hermes as host
 
 Under the profile, **Your Hermes** takes the address and API key of a running Hermes API server. A meal photo or a sentence then becomes a list of foods and grams to check; nothing in that list is counted until you log it.
 
 - The key opens all tools of that agent, terminal commands included. Use a Hermes profile without terminal, file and browser tools.
 - A remote address needs HTTPS. Over Tailscale, use the computer's name that ends in `ts.net`. The key is kept only in the device's Keychain.
-- Photos and sentences go to that Hermes and to wherever its model runs. Hermes keeps a copy of each photo for about a day.
+- Photos, sentences and questions go to that Hermes and to wherever its model runs, with your goal and your meals of the last two weeks ([Privacy](PRIVACY.md)). Hermes keeps your conversation, and a copy of each photo for about a day.
 - The model must be able to see pictures; connecting checks this with a sample photo.
 - Each reading uses a chat of its own, deleted afterwards. When Hermes cannot be reached, the photo or sentence waits on the device and is read later.
+
+The same host answers questions typed or spoken in the field, in one conversation that is written out as it arrives. It can offer to correct a meal, add one you missed, suggest something to eat or put a block on Home, and it proposes a split for a goal sentence. It changes nothing itself: the app checks each offer, shows it as a card and applies it only when you say yes, and a change to a meal, a block or a goal can be undone. An offer that does not fit the checked form is refused. None of this needs a home store.
+
+Any server with the OpenAI chat interface (`/v1/chat/completions`) that takes pictures can stand in for Hermes. Under the profile you can give the host a name and a color, or choose **No host**: the app then logs, counts and draws, and sends nothing to it.
 
 ## Your own store
 

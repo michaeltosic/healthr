@@ -36,10 +36,13 @@ struct HomeFrame: View {
     @StateObject private var camera = Camera()
     @State private var holding = false
     @State private var logged: UUID?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var blink = false
     @State private var goalDraft = GoalDraft()
     @State private var goalAnswers = 0
+    @State private var goalAsking: Task<Void, Never>?
+    /// The draft of the app's own rules, shown when the host is not waited for.
+    @State private var ownDraft = GoalDraft()
+    @State private var goalNote: String?
+    @State private var folded = false
     @State private var storageError: String?
     @State private var pairing: PairLink?
     @State private var meals = Meals.shared
@@ -123,6 +126,8 @@ struct HomeFrame: View {
             #endif
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { speech.end(); meal.save() }
+                // What a yes did can be taken back until the person leaves the app.
+                if phase == .background { meals.host.dismiss() }
             }
             // The store's link. Any page or app can open one, so nothing is sent before the person agrees.
             .onOpenURL { url in
@@ -152,12 +157,16 @@ struct HomeFrame: View {
                 if scenePhase == .active { Task { await health.sync() } }
                 while scenePhase == .active && !Task.isCancelled {
                     Task { await meals.sync() }
+                    Task { await meals.host.checkIn() }
                     await meals.readWaiting()
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }
             }
             // Apple Health follows a meal as soon as it is logged, corrected or taken back.
-            .onChange(of: meals.store?.snapshot.entries) { Task { await health.sync() } }
+            .onChange(of: meals.store?.snapshot.entries) {
+                Task { await health.sync() }
+                Task { await meals.host.checkIn() }
+            }
             // A problem with Apple Health is told like any other.
             .onChange(of: health.problem) { _, value in
                 if let value { storageError = value; health.problem = nil }
@@ -230,44 +239,39 @@ struct HomeFrame: View {
                     Spacer()
                     Button("Edit Home") { selectedBlock = nil; open(.blocks) }
                 }.foregroundStyle(.primary)
-                Button { open(.answer) } label: {
-                    HStack(alignment: .top) {
-                        face
-                        VStack(alignment: .leading) {
-                            Text("A note from Pip").font(.caption).foregroundStyle(.secondary)
-                            Text("What would you like to keep track of today?")
-                        }
-                        Spacer()
-                    }.padding().frame(maxWidth: .infinity, alignment: .leading)
-                        .background(panel, in: RoundedRectangle(cornerRadius: 24))
-                }.buttonStyle(.plain)
+                if !meals.host.choice.none, let said = meals.host.talk.turns.last(where: { !$0.you }) {
+                    Button { open(.answer) } label: {
+                        HStack(alignment: .top) {
+                            HostFace(choice: meals.host.choice)
+                            VStack(alignment: .leading) {
+                                Text("From \(meals.host.name)").font(.caption).foregroundStyle(.secondary)
+                                Text(said.text).lineLimit(3).multilineTextAlignment(.leading)
+                            }
+                            Spacer()
+                        }.padding().frame(maxWidth: .infinity, alignment: .leading)
+                            .background(panel, in: RoundedRectangle(cornerRadius: 24))
+                    }.buttonStyle(.plain)
+                }
             }.padding(18)
                 // Room to scroll the last block clear of the Edit Home card.
                 .padding(.bottom, current == .blocks && width != .regular ? 348 : 0)
         }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 36 } action: { folded = $1 }
         #if targetEnvironment(simulator)
         // For pictures of the lower blocks, which checks without touch cannot scroll to.
         .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-home-bottom") ? .bottom : .top)
         #endif
     }
 
-    private var face: some View {
-        ZStack {
-            Circle().fill(Color.mint).frame(width: 36, height: 36)
-            HStack(spacing: 7) {
-                Capsule().frame(width: 3, height: blink ? 1 : 7)
-                Capsule().frame(width: 3, height: blink ? 1 : 7)
-            }.foregroundStyle(.black)
-        }.accessibilityHidden(true)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 2).repeatForever(autoreverses: true)) { blink = true }
-            }
-    }
-
     private var dock: some View {
         VStack(spacing: 0) {
-            if flow.stack.isEmpty { ReminderCard(meals: meals, accent: accent) { AgentCard(meals: meals, accent: accent) } }
+            if flow.stack.isEmpty {
+                ReminderCard(meals: meals, accent: accent) {
+                    HostDock(meals: meals, accent: accent, folded: $folded, openDraft: { show(.draft($0)) }) {
+                        AgentCard(meals: meals, accent: accent)
+                    }
+                }
+            }
             field
         }.background(background)
     }
@@ -275,8 +279,9 @@ struct HomeFrame: View {
     private var field: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
-                Button { open(.profile) } label: { face }.accessibilityLabel("Open Pip’s profile")
-                TextField(current == .meal ? (meal.selected == nil ? "Add or correct" : "What is it instead?") : "Ask or tell Pip", text: $words)
+                Button { open(.profile) } label: { HostFace(choice: meals.host.choice) }.accessibilityLabel("Open profile")
+                TextField(current == .meal ? (meal.selected == nil ? "Add or correct" : "What is it instead?")
+                          : meals.host.choice.none ? "Tell me what you ate" : "Ask or tell \(meals.host.name)", text: $words)
                     .submitLabel(.send)
                     .onSubmit(send)
                 Button { speech.toggle() } label: {
@@ -319,6 +324,7 @@ struct HomeFrame: View {
     }
     private func close() {
         if current == .meal { meal.save() }
+        if current == .goal { useOwnGoal() }
         flow.close()
     }
     private func send() {
@@ -328,14 +334,64 @@ struct HomeFrame: View {
         if current == .meal {
             Task { if await meal.say(sentence), words.trimmingCharacters(in: .whitespacesAndNewlines) == sentence { words = "" } }
         } else if let draft = GoalDraft(GoalRules.read(sentence, current: todaysGoal, asking: current == .goal), words: sentence) {
-            goalDraft = draft
-            goalAnswers += 1
             words = ""
+            proposeGoal(sentence, own: draft)
             if current != .goal { open(.goal) }
+        } else if isForHost(sentence) {
+            words = ""
+            if current != .answer && current != .chats { open(.answer) }
+            if let id = meals.host.answer(sentence) { show(.draft(id)) }
         } else if let id = meals.add(words: sentence) {
             words = ""
             show(.draft(id))
         }
+    }
+
+    /// Words that say something was eaten are always food. Otherwise a question, or an answer to the
+    /// conversation or card in view, goes to the host.
+    private func isForHost(_ sentence: String) -> Bool {
+        if Spoken.isMeal(sentence) { return false }
+        if current == .answer || current == .chats || Spoken.isQuestion(sentence) { return true }
+        return flow.stack.isEmpty && !meals.host.choice.none && meals.host.talk.card != nil
+    }
+
+    /// A host proposes the split when there is one; the app's own rules stand in when it cannot.
+    private func proposeGoal(_ sentence: String, own: GoalDraft) {
+        goalAsking?.cancel()
+        goalAsking = nil
+        goalNote = nil
+        goalAnswers += 1
+        guard meals.host.there else {
+            goalDraft = own
+            return
+        }
+        ownDraft = own
+        goalDraft = GoalDraft()
+        goalDraft.words = sentence
+        goalAsking = Task {
+            let split = await meals.host.proposeGoal(sentence)
+            // A stepper press in the meantime counts more than a late answer.
+            guard !Task.isCancelled else { return }
+            goalAsking = nil
+            guard goalDraft.split == nil else { return }
+            goalDraft = own
+            if let split {
+                goalDraft.split = split == todaysGoal ? nil : split
+                goalDraft.question = split == todaysGoal ? "That is your goal already." : nil
+                goalNote = "\(meals.host.name) proposes this."
+            } else {
+                goalNote = "\(meals.host.problem ?? "\(meals.host.name) sent no split.") This is the app’s own reading."
+            }
+            goalAnswers += 1
+        }
+    }
+
+    private func useOwnGoal() {
+        guard goalAsking != nil else { return }
+        goalAsking?.cancel()
+        goalAsking = nil
+        meals.host.stop()
+        if goalDraft.split == nil { goalDraft = ownDraft }
     }
 
     private var todaysGoal: Macros? { meals.store?.snapshot.goal(on: Date()).map { Macros(values: $0.values) } }
@@ -436,10 +492,8 @@ struct HomeFrame: View {
             cameraCard
         case .meal:
             MealCard(session: meal, opened: show, done: finishMeal)
-        case .answer:
-            if !words.isEmpty { Text(words).padding().background(accent, in: RoundedRectangle(cornerRadius: 18)) }
-            Text("This is an offline demo. Pip is a made-up host.").font(.system(size: 22, weight: .light))
-            Button("Open a number") { showNumber(.protein, "today") }
+        case .answer, .chats:
+            AnswerCard(meals: meals, accent: accent, figures: figures, openDraft: { show(.draft($0)) }, logAsFood: logAsFood)
         case .number:
             if let shownBy { Text("Added by \(shownBy)").font(.caption).foregroundStyle(.secondary) }
             NumberCard(metric: shown, face: numberFace, figures: figures,
@@ -458,13 +512,19 @@ struct HomeFrame: View {
         case .health:
             HealthCard(health: health, connected: !meals.demo)
         case .profile:
-            HStack { face; Text("Pip").font(.system(size: headlineSize, weight: .light)) }
-            Text(meals.connected ? "Meals are read by your Hermes" : meals.demo ? "Made-up host · offline demo" : "Connect your Hermes to read meals")
-                .foregroundStyle(.secondary)
+            HStack {
+                HostFace(choice: meals.host.choice)
+                Text(meals.host.choice.none ? "No host" : meals.host.name).font(.system(size: headlineSize, weight: .light))
+            }
+            if !meals.host.choice.none {
+                Text(meals.connected ? "Answers and meal reading come from your Hermes" : meals.demo ? "Made-up host · offline demo" : "Connect your Hermes to ask and to read meals")
+                    .foregroundStyle(.secondary)
+            }
+            HostPick(meals: meals)
             Button("Your Hermes") { open(.hermes) }
             Button("Apple Health") { open(.health) }
             Button("Your store") { open(.store) }
-            Button("Chats") { open(.chats) }
+            Button("Chat") { open(.chats) }
             Text("Model, routines and skills")
             Button("Credits and privacy") { open(.about) }
             AgentsSection(meals: meals)
@@ -474,13 +534,15 @@ struct HomeFrame: View {
             HermesSetup(meals: meals, address: $hermesAddress, key: $hermesKey)
         case .store:
             StoreSetup(meals: meals, health: health)
-        case .chats:
-            Text("Your conversations will appear here.").foregroundStyle(.secondary)
         case .diary:
             DiaryList(meals: meals) { show(.logged($0)) }
             DiaryTransfer(meals: meals)
         case .goal:
-            GoalCard(goal: meals.store?.snapshot.goal(on: Date()), eaten: eatenToday, draft: $goalDraft,
+            if goalAsking != nil {
+                ProgressView("Asking \(meals.host.name)…")
+                Button("Propose without \(meals.host.name)", action: useOwnGoal).frame(minHeight: 44)
+            }
+            GoalCard(goal: meals.store?.snapshot.goal(on: Date()), eaten: eatenToday, note: goalNote, draft: $goalDraft,
                      insight: meals.store?.snapshot.cards.filter { $0.by == nil }.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
         }
     }
@@ -550,6 +612,7 @@ struct HomeFrame: View {
         case .blocks: return "Edit Home"
         case .health: return "Apple Health"
         case .about: return "Credits and privacy"
+        case .answer, .chats: return "Chat"
         default: return card.rawValue.capitalized
         }
     }
@@ -557,7 +620,7 @@ struct HomeFrame: View {
     private func actionTitle(_ card: DemoCard) -> String {
         switch card {
         case .camera: return meals.demo ? "Take sample" : Camera.available ? "Take photo" : "Done"
-        case .profile: return "Open chats"
+        case .profile: return "Open chat"
         case .hermes: return meals.connected ? "Done" : "Connect"
         case .goal: return goalDraft.split == nil ? "Done" : "Set this goal"
         default: return "Done"

@@ -43,6 +43,8 @@ actor MadeUpHost {
         case answer(String)
         case status(Int)
         case silent
+        /// A streamed answer that stops after these words.
+        case cut(String)
     }
 
     private var replies: [Reply]
@@ -54,18 +56,10 @@ actor MadeUpHost {
     func setDown(_ down: Bool) { self.down = down }
 
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        requests.append(request)
-        if down { throw URLError(.cannotConnectToHost) }
-        // A photo gets the foods of the bundled sample, a sentence a small breakfast.
-        let photo = request.httpBody?.range(of: Data("image_url".utf8)) != nil
-        var reply = Reply.answer(photo
-            ? #"{"foods":[{"name":"chicken breast","grams":160},{"name":"cauliflower","grams":110},{"name":"cherry tomatoes","grams":90},{"name":"green pepper","grams":50},{"name":"red onion","grams":35}]}"#
-            : #"{"foods":[{"name":"oats","grams":80},{"name":"raspberries","grams":50}]}"#)
-        if request.httpMethod == "POST", !replies.isEmpty { reply = replies.removeFirst() }
         var status = 200
         var body = Data()
-        switch reply {
-        case .answer(let text):
+        switch try take(request) {
+        case .answer(let text), .cut(let text):
             body = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": text]]]])
         case .status(let code):
             status = code
@@ -75,9 +69,75 @@ actor MadeUpHost {
         return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
+    /// The same replies as a stream, in the lines a Hermes sends.
+    func lines(_ request: URLRequest) async throws -> (URLResponse, AsyncThrowingStream<String, Error>) {
+        var status = 200
+        var lines: [String] = []
+        var ends = true
+        switch try take(request) {
+        case .answer(let text):
+            lines = try Self.chunks(text) + [#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#, "data: [DONE]"]
+        case .cut(let text):
+            lines = try Self.chunks(text)
+            ends = false
+        case .status(let code):
+            status = code
+        case .silent:
+            try await Task.sleep(for: .seconds(3600))
+        }
+        let sent = lines, finishes = ends
+        return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!,
+                AsyncThrowingStream { continuation in
+                    for line in sent { continuation.yield(line) }
+                    continuation.finish(throwing: finishes ? nil : URLError(.networkConnectionLost))
+                })
+    }
+
+    private static func chunks(_ text: String) throws -> [String] {
+        var rest = Substring(text)
+        var lines = [": keepalive", #"data: {"choices":[{"delta":{"role":"assistant"}}]}"#]
+        while !rest.isEmpty {
+            let piece = ["choices": [["delta": ["content": String(rest.prefix(12))]]]]
+            lines.append("data: " + String(decoding: try JSONSerialization.data(withJSONObject: piece), as: UTF8.self))
+            rest = rest.dropFirst(12)
+        }
+        return lines
+    }
+
+    private func take(_ request: URLRequest) throws -> Reply {
+        requests.append(request)
+        if down { throw URLError(.cannotConnectToHost) }
+        if request.httpMethod == "POST", !replies.isEmpty { return replies.removeFirst() }
+        return .answer(Self.invented(request.httpBody ?? Data()))
+    }
+
+    /// What the demo's host says when no reply is scripted.
+    private static func invented(_ body: Data) -> String {
+        let sent = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let messages = sent?["messages"] as? [[String: Any]] ?? []
+        let system = messages.first?["content"] as? String ?? ""
+        let words = (messages.last?["content"] as? String ?? "").lowercased()
+        if system.contains("This is a check-in") {
+            return #"{"card":{"kind":"suggest","title":"Skyr with raspberries next?","why":"You are short on protein today.","foods":[{"name":"skyr","grams":250},{"name":"raspberries","grams":50}]}}"#
+        }
+        if system.contains("You are ") {
+            if words.range(of: "block|chart|widget|pareto|trend", options: .regularExpression) != nil {
+                return #"Here is your protein over the last days. {"card":{"kind":"block","number":"protein","face":"trend","size":2,"why":"It shows which days fell short."}}"#
+            }
+            if words.range(of: "weight|muscle|goal|calories a day", options: .regularExpression) != nil {
+                return #"I would hold the energy a little lower and keep protein high. {"goal":{"kcal":1850,"protein":130,"carbs":190,"fat":60}}"#
+            }
+            return #"Protein is what you are short of today. Breakfast gave you little of it. {"followups":["What should I eat?","Show my protein trend"],"card":{"kind":"suggest","title":"Skyr with raspberries?","why":"About 25 g of protein.","foods":[{"name":"skyr","grams":250},{"name":"raspberries","grams":50}]}}"#
+        }
+        // A photo gets the foods of the bundled sample, a sentence a small breakfast.
+        return body.range(of: Data("image_url".utf8)) != nil
+            ? #"{"foods":[{"name":"chicken breast","grams":160},{"name":"cauliflower","grams":110},{"name":"cherry tomatoes","grams":90},{"name":"green pepper","grams":50},{"name":"red onion","grams":35}]}"#
+            : #"{"foods":[{"name":"oats","grams":80},{"name":"raspberries","grams":50}]}"#
+    }
+
     nonisolated func reader(key: String = "made-up", language: String = "English",
                             chats: ChatBook = ChatBook(file: nil)) -> HermesReader {
         HermesReader(address: URL(string: "made-up://host")!, key: key, language: language, chats: chats,
-                     send: { try await self.send($0) })
+                     send: { try await self.send($0) }, lines: { try await self.lines($0) })
     }
 }

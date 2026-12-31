@@ -34,7 +34,7 @@ enum Macro: String, CaseIterable {
     var unit: String { self == .kcal ? "kcal" : "g" }
     fileprivate var kcalPerGram: Int { self == .fat ? 9 : 4 }
     /// Outside these the rules ask instead of proposing.
-    fileprivate var bounds: ClosedRange<Int> {
+    var bounds: ClosedRange<Int> {
         switch self {
         case .kcal: return 1000...6000
         case .protein: return 20...400
