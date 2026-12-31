@@ -328,7 +328,7 @@ struct HomeFrame: View {
             HStack(spacing: 4) {
                 Button { open(.profile) } label: { HostFace(choice: meals.host.choice) }.accessibilityLabel("Open profile")
                 TextField(current == .meal ? (meal.selected == nil ? "Add or correct" : "What is it instead?")
-                          : current == .chats && meals.profile.canReply ? "Reply to this chat"
+                          : current == .chats && meals.profile.canReply ? (meals.profile.copies ? "Reply in a copy" : "Reply to this chat")
                           : meals.host.choice.none ? "Tell me what you ate" : "Ask or tell \(meals.host.name)", text: $words)
                     .submitLabel(.send)
                     .onSubmit(send)
@@ -509,7 +509,7 @@ struct HomeFrame: View {
     private func card(_ card: DemoCard) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Text(cardTitle(card)).font(.headline)
+                if card == .profile || card == .chats { profileTabs } else { Text(cardTitle(card)).font(.headline) }
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title2) }
                     .accessibilityLabel("Close card")
@@ -583,10 +583,8 @@ struct HomeFrame: View {
         case .health:
             HealthCard(health: health, connected: !meals.demo)
         case .chats:
-            profileTabs
-            HostChats(meals: meals, accent: accent, background: background)
+            HostChats(meals: meals, accent: accent, background: background) { open(.answer) }
         case .profile:
-            profileTabs
             HStack {
                 HostFace(choice: meals.host.choice)
                 Text(meals.host.choice.none ? "No host" : meals.host.name).font(.system(size: headlineSize, weight: .light))

@@ -10,9 +10,16 @@ final class ProfileTests: XCTestCase {
     private actor Recorded {
         /// False for a host that serves only the chat interface.
         let serves: Bool
+        /// What one test's host says at a path instead.
+        private var replies: [String: (Int, String)]
         private(set) var requests: [URLRequest] = []
 
-        init(serves: Bool = true) { self.serves = serves }
+        init(serves: Bool = true, replies: [String: (Int, String)] = [:]) {
+            self.serves = serves
+            self.replies = replies
+        }
+
+        func answer(_ path: String, _ body: String) { replies[path] = (200, body) }
 
         private static let chats = #"""
         {"object":"list","data":[
@@ -30,6 +37,7 @@ final class ProfileTests: XCTestCase {
 
         private func reply(_ request: URLRequest) -> (Int, String) {
             let path = request.url!.path
+            if let set = replies[path] { return set }
             let system = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
             if path == "/v1/chat/completions" {
                 let text = system.contains("sees") ? #"{\"sees\":true,\"foods\":[{\"name\":\"chicken\",\"grams\":1},{\"name\":\"tomato\",\"grams\":1},{\"name\":\"onion\",\"grams\":1}]}"#
@@ -44,7 +52,7 @@ final class ProfileTests: XCTestCase {
             case "/api/sessions/20260101_tg_me/messages", "/api/sessions/20260101_cli/messages":
                 return (200, #"{"data":[{"id":1,"role":"user","content":"what for lunch"},{"id":2,"role":"assistant","content":"Soup and bread."},{"id":3,"role":"tool","content":"ran"}]}"#)
             case "/api/model/options":
-                return (200, #"{"providers":[{"slug":"custom:fake","authenticated":true,"models":["fake-a","fake-b"]},{"slug":"other","authenticated":false,"models":["locked"]}],"model":"fake-a"}"#)
+                return (200, #"{"providers":[{"slug":"custom:kitchen-box","name":"Kitchen box","authenticated":true,"models":["fake-a","fake-b"]},{"slug":"other","authenticated":false,"models":["locked"]}],"model":"fake-a"}"#)
             case "/api/jobs":
                 return (200, #"{"jobs":[{"id":"71248e85688c","name":"Evening sum","schedule_display":"0 20 * * *","enabled":false,"next_run_at":null,"last_run_at":"2026-12-31T18:48:47.658638+01:00","last_status":"ok"},{"id":"../sessions","name":"Bad","enabled":true}]}"#)
             case "/v1/skills": return (200, #"{"data":[{"name":"apple-notes","description":"Manage Apple Notes."}]}"#)
@@ -153,32 +161,17 @@ final class ProfileTests: XCTestCase {
     func testAChatOtherPeopleWriteInIsNotShown() async throws {
         // Hermes 1.0.8's own labels: in a shared chat, and in its Telegram mode that follows a whole group.
         for later in [#"[Alex] my own numbers"#, #"[Alex|2002]\nmy own numbers"#] {
-            let host = SharedThread(later: later)
-            let meals = Meals(support: folder(), saved: { (URL(string: "made-up://host")!, "made-up") },
-                              savedStore: { nil }, reach: { reader in
-                                  var reader = reader
-                                  reader.send = { try await host.send($0) }
-                                  return reader
-                              })
+            // A thread whose first message carries no name, and a later one does.
+            let meals = connected(Recorded(replies: [
+                "/api/sessions": (200, #"{"data":[{"id":"thread","source":"telegram","user_id":"1001","preview":"hello"}]}"#),
+                "/api/sessions/thread/messages": (200, #"{"data":[{"role":"user","content":"hello"},{"role":"user","content":"\#(later)"}]}"#),
+            ]))
             pick(meals, telegram: "1001")
             await meals.profile.loadChats()
             await meals.profile.open(try chat("thread", meals))
             XCTAssertEqual(meals.profile.lines, [], later)
             XCTAssertEqual(meals.profile.note, "Other people write in this chat, so it is not shown.", later)
             XCTAssertFalse(meals.profile.canReply, later)
-        }
-    }
-
-    /// A thread whose first message carries no name, and a later one does.
-    private actor SharedThread {
-        let later: String
-        init(later: String) { self.later = later }
-
-        func send(_ request: URLRequest) throws -> (Data, URLResponse) {
-            let body = request.url!.path == "/api/sessions"
-                ? #"{"data":[{"id":"thread","source":"telegram","user_id":"1001","preview":"hello"}]}"#
-                : #"{"data":[{"role":"user","content":"hello"},{"role":"user","content":"\#(later)"}]}"#
-            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
     }
 
@@ -239,9 +232,11 @@ final class ProfileTests: XCTestCase {
         await meals.profile.open(try chat("20260101_tg_me", meals))
         XCTAssertEqual(meals.profile.lines, [HermesLine(you: true, text: "what for lunch"),
                                              HermesLine(you: false, text: "Soup and bread.")])
+        XCTAssertTrue(meals.profile.copies)
         let first = await meals.profile.reply("And dinner?")
         let second = await meals.profile.reply("Something lighter")
         XCTAssertTrue(first && second)
+        XCTAssertFalse(meals.profile.copies)
 
         let posts = await host.requests.filter { $0.httpMethod == "POST" }
         let ids = posts.compactMap { $0.value(forHTTPHeaderField: "X-Hermes-Session-Id") }
@@ -282,16 +277,17 @@ final class ProfileTests: XCTestCase {
         let host = Recorded()
         let meals = connected(host)
         await meals.profile.loadProfile()
-        XCTAssertEqual(meals.profile.models, [ModelChoice(provider: "custom:fake", model: "fake-a"),
-                                              ModelChoice(provider: "custom:fake", model: "fake-b")])
+        XCTAssertEqual(meals.profile.models, [ModelProvider(name: "Kitchen box", models: [
+            ModelChoice(provider: "custom:kitchen-box", model: "fake-a"),
+            ModelChoice(provider: "custom:kitchen-box", model: "fake-b")])])
         var choice = meals.host.choice
-        choice.picked = ModelChoice(provider: "custom:fake", model: "fake-b")
+        choice.picked = ModelChoice(provider: "custom:kitchen-box", model: "fake-b")
         meals.host.choose(choice)
         _ = await meals.host.ask("How is my day?")?.value
         _ = await meals.read(words: "oats")
         let bodies = try await host.bodies()
         XCTAssertEqual(bodies.map { $0["model"] as? String }, ["fake-b", "hermes-agent"])
-        XCTAssertEqual(bodies.map { $0["provider"] as? String }, ["custom:fake", nil])
+        XCTAssertEqual(bodies.map { $0["provider"] as? String }, ["custom:kitchen-box", nil])
     }
 
     func testAHostWithoutTheseRoutesHasNoProfileOrChats() async throws {
@@ -304,5 +300,111 @@ final class ProfileTests: XCTestCase {
         XCTAssertNil(meals.profile.skills)
         XCTAssertNil(meals.profile.toolsets)
         XCTAssertNil(meals.profile.problem)
+        XCTAssertTrue(meals.profile.knowsChats && meals.profile.knowsProfile)
+    }
+
+    // MARK: Intents of the task "Tidy Chats and Profile after the first review"
+
+    /// The conversation of the Chat card is told apart, so that it opens there. One of another phone shows
+    /// words without their form, and an answer in it knows the goal and the meals.
+    func testTheAppsOwnConversations() async throws {
+        let host = Recorded()
+        let meals = connected(host)
+        let porridge = Plate(items: [MealItem(name: "porridge", grams: 300)])
+        XCTAssertTrue(meals.save { $0.log(porridge, areaID: Meals.food, makerID: Meals.person, time: Date()) })
+        await host.answer("/api/sessions", #"""
+        {"data":[{"id":"20260101_next","source":"api_server","_lineage_root_id":"\#(meals.host.talk.session)"},
+        {"id":"healthr-talk-other","source":"api_server"}]}
+        """#)
+        await host.answer("/api/sessions/healthr-talk-other/messages", #"""
+        {"data":[{"role":"user","content":"What is left?"},{"role":"assistant","content":"Soup would fit.\n{\"followups\":[\"And dinner?\"]}"}]}
+        """#)
+        await meals.profile.loadChats()
+        XCTAssertEqual(meals.profile.chats?.map { meals.profile.isCurrent($0) }, [true, false])
+
+        await meals.profile.open(try chat("healthr-talk-other", meals))
+        XCTAssertEqual(meals.profile.lines.map(\.text), ["What is left?", "Soup would fit."])
+        XCTAssertFalse(meals.profile.copies)
+        _ = await meals.profile.reply("And dinner?")
+        let sent = try await host.bodies().last?["messages"] as? [[String: String]]
+        let system = try XCTUnwrap(sent?.first?["content"])
+        XCTAssertTrue(system.contains("porridge 300 g"), system)
+    }
+
+    func testAPartThatFailsLeavesTheOthers() async throws {
+        let meals = connected(Recorded(replies: ["/api/model/options": (500, "{}")]))
+        await meals.profile.loadProfile()
+        XCTAssertNil(meals.profile.models)
+        XCTAssertEqual(meals.profile.routines?.map(\.name), ["Evening sum", "Bad"])
+        XCTAssertEqual(meals.profile.skills?.map(\.name), ["apple-notes"])
+        XCTAssertEqual(meals.profile.toolsets?.map(\.name), ["web"])
+        XCTAssertEqual(meals.profile.problem, "Hermes could not do this (error 500).")
+        XCTAssertFalse(meals.profile.knowsProfile)
+    }
+
+    /// Never answers. Cancelled, it fails as the network does.
+    private actor Silent {
+        private(set) var asked = 0
+        func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+            asked += 1
+            do { try await Task.sleep(for: .seconds(600)) } catch { throw URLError(.cancelled) }
+            throw URLError(.timedOut)
+        }
+    }
+
+    /// The view asks again before its cancelled load has ended. That end is neither an answer nor a problem.
+    func testAHostStillAskedIsNotSaidToHaveNoChats() async throws {
+        let host = Silent()
+        let meals = Meals(support: folder(), saved: { (URL(string: "made-up://host")!, "made-up") }, savedStore: { nil },
+                          reach: { reader in
+                              var reader = reader
+                              reader.send = { try await host.send($0) }
+                              return reader
+                          })
+        XCTAssertFalse(meals.profile.knowsChats)
+        let first = Task { await meals.profile.loadChats() }, second = Task { await meals.profile.loadChats() }
+        while await host.asked < 2 { await Task.yield() }
+        first.cancel()
+        await first.value
+        XCTAssertTrue(meals.profile.loading)
+        XCTAssertFalse(meals.profile.knowsChats)
+        XCTAssertNil(meals.profile.problem)
+        second.cancel()
+        await second.value
+    }
+
+    /// The rows are those of routines made on a Hermes 1.0.8, one of each kind, after some had run.
+    func testRoutinesAreSaidInWords() async throws {
+        let meals = connected(Recorded(replies: ["/api/jobs": (200, #"""
+        {"jobs":[
+        {"id":"1","name":"Evening sum","enabled":true,"state":"scheduled","schedule":{"kind":"cron","expr":"0 20 * * *","display":"0 20 * * *"},"last_status":null},
+        {"id":"2","name":"Weigh-in reminder","enabled":false,"state":"paused","schedule":{"kind":"cron","expr":"30 7 * * 1-5","display":"30 7 * * 1-5"},"last_status":"ok"},
+        {"id":"3","name":"Bread check","enabled":true,"state":"scheduled","schedule":{"kind":"interval","minutes":120,"display":"every 120m"},"last_status":"error"},
+        {"id":"4","name":"Buy oats","enabled":false,"state":"completed","schedule":{"kind":"once","run_at":"2026-12-31T21:42:45.980198+01:00","display":"once in 1m"},"next_run_at":null,"last_status":"ok"},
+        {"id":"5","name":"Month review","enabled":true,"state":"scheduled","schedule":{"kind":"cron","expr":"0 9 1 * *","display":"0 9 1 * *"},"last_status":"delivery_failed"},
+        {"id":"6","name":"Shopping day","enabled":true,"state":"scheduled","schedule":{"kind":"cron","expr":"0 9 * * 1","display":"every monday 9am"},"last_status":null},
+        {"id":"7","name":"Meal plan","enabled":true,"state":"scheduled","schedule":{"kind":"cron","expr":"15 6-9/2 * * 0,6","display":"15 6-9/2 * * 0,6"},"last_status":null}
+        ]}
+        """#)]))
+        await meals.profile.loadProfile()
+        let routines = try XCTUnwrap(meals.profile.routines)
+        XCTAssertEqual(routines.map(\.schedule), ["Every day", "Monday to Friday", "Every 2 hours", "Once", "Every month on day 1",
+                                                  "Every Monday", "Saturday and Sunday, several times a day"])
+        XCTAssertEqual(routines.map(\.trouble), [nil, nil, "failed", nil, "its message was not delivered", nil, nil])
+        XCTAssertEqual(routines.filter(\.paused).map(\.name), ["Weigh-in reminder"])
+        XCTAssertEqual(routines.filter(\.finished).map(\.name), ["Buy oats"])
+    }
+
+    /// A pattern gets words only where they are true of it.
+    func testCronPatternsInWords() {
+        for (cron, words) in [
+            ("5 * * * *", "Every hour"), ("*/15 * * * *", "Every 15 minutes"), ("0 */6 * * *", "Every 6 hours"),
+            ("*/45 * * * *", "Several times a day"), ("0 9,18 * * *", "Several times a day"),
+            ("0 9 * * mon,wed,fri", "Monday, Wednesday and Friday"), ("0 9 * * 5-7", "Friday to Sunday"),
+            ("0 * * * 1-5", "Monday to Friday, every hour"), ("0 9 * * 0-6", "Every day"),
+            ("0 9 1 1 *", nil), ("0 9 1 * 1", nil), ("0 9 * * 1#2", nil), ("0 9 L * *", nil), ("@daily", nil),
+        ] as [(String, String?)] {
+            XCTAssertEqual(Routine.words(cron: cron), words, cron)
+        }
     }
 }
