@@ -546,7 +546,7 @@ final class Meals {
     }
 
     func answer(card: UUID, _ answer: String) {
-        save { $0.update { $0.answer(card: card, answer) } }
+        save { $0.answer(card: card, answer, area: Self.food, maker: Self.person) }
     }
 
     /// Keeps the diary on the phone and what the store already has.

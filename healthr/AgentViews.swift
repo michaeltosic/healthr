@@ -72,6 +72,18 @@ struct AgentCard: View {
     }
 }
 
+/// What an agent says the next meal should be, under its name. `Text` of a string shows it as written.
+struct AgentAdvice: View {
+    let card: Card
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(card.by ?? "") · for your next meal").font(.caption).foregroundStyle(.secondary)
+            Text(card.result ?? "")
+        }.accessibilityElement(children: .combine)
+    }
+}
+
 /// Who the store lets in, what each may do, and what they did.
 struct AgentsSection: View {
     let meals: Meals
@@ -82,7 +94,8 @@ struct AgentsSection: View {
     @State private var added: NewAgent?
 
     private static let rights = [("read", "Read"), ("comment", "Comment"), ("correct", "Correct"),
-                                 ("add_blocks", "Add blocks"), ("health", "Get Apple Health numbers")]
+                                 ("add_blocks", "Add blocks"), ("health", "Get Apple Health numbers"),
+                                 ("goals", "Propose goals"), ("advice", "Write advice"), ("insights", "Write insights")]
 
     var body: some View {
         Divider()

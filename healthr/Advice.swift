@@ -120,7 +120,7 @@ struct Advice: Equatable {
             best[kind] = (Suggestion(title: title, done: done, changes: changes.joined(separator: ", "), items: items), gain)
         }
 
-        func portion(_ option: Option, or grams: Int) -> MealItem? {
+        func portion(_ option: FoodRules.Option, or grams: Int) -> MealItem? {
             guard let row = food(option.id), !plate.items.contains(where: { $0.food?.id == option.id || Said.sameName($0.name, option.name) })
             else { return nil }
             let usual = memory.usualGrams(of: option.id).map { Int($0.rounded()) }
@@ -130,7 +130,7 @@ struct Advice: Equatable {
         for (index, item) in plate.items.enumerated() {
             guard let id = item.food?.id else { continue }
             let name = item.name.lowercased()
-            for option in Self.swaps[id] ?? [] {
+            for option in FoodRules.shared.swaps[id] ?? [] {
                 guard let other = portion(option, or: item.grams) else { continue }
                 var items = plate.items
                 items[index] = other
@@ -148,50 +148,12 @@ struct Advice: Equatable {
                 offer(1, "Take half the \(name)", "Took half the \(name).", items)
             }
         }
-        for option in Self.additions {
+        for option in FoodRules.shared.additions {
             guard let extra = portion(option, or: 0) else { continue }
             offer(2, "Add \(option.name), \(extra.grams) g", "Added \(option.name), \(extra.grams) g.", plate.items + [extra])
         }
         suggestions = best.compactMap { $0 }.sorted { $0.gain > $1.gain }.map(\.0)
     }
-
-    private struct Option {
-        var name: String
-        var id: String
-        /// Nil keeps the grams of the food it replaces.
-        var grams: Int?
-    }
-
-    // Close matches are listed by hand: the table's own neighbours of a name are its raw, dried and
-    // flour rows, which nobody puts on a plate instead.
-    private static let beans = Option(name: "kidney beans", id: "H742132", grams: 80)
-    private static let rice = Option(name: "rice", id: "X820162")
-    private static let brownRice = Option(name: "brown rice", id: "C351032")
-    private static let potatoes = Option(name: "potatoes", id: "X610042")
-    private static let skyr = Option(name: "skyr", id: "M710100")
-    private static let quark = Option(name: "quark", id: "M713300")
-    private static let yogurt = Option(name: "yogurt", id: "M141300")
-    private static let feta = Option(name: "feta", id: "M012200")
-    private static let tomato = Option(name: "tomatoes", id: "G561100", grams: 80)
-
-    private static let additions = [beans, Option(name: skyr.name, id: skyr.id, grams: 150),
-                                    Option(name: "chicken breast", id: "V416182", grams: 120),
-                                    Option(name: "egg", id: "E111132", grams: 60)]
-
-    private static let swaps: [String: [Option]] = [
-        "C546000": [beans], "K280100": [beans],                             // tortilla chips, crisps
-        "K130592": [potatoes],                                              // fries
-        "X820162": [brownRice, potatoes, beans], "C351032": [rice, potatoes],
-        "E401032": [potatoes, rice], "X610042": [rice],                     // pasta, potatoes
-        "B311000": [Option(name: "wholemeal bread", id: "B111000"), potatoes],
-        "M172900": [skyr, yogurt], "M172700": [skyr, yogurt], "M172500": [skyr, yogurt],  // sour cream
-        "M303700": [feta], "M402600": [feta],                               // cheddar, gouda
-        "X372012": [tomato], "X3A7010": [tomato],                           // pesto
-        "Q991000": [yogurt],                                                // mayonnaise
-        "M141300": [skyr, quark], "M141500": [skyr, quark], "M710100": [quark, yogurt], "M713300": [skyr, yogurt],
-        "W415082": [Option(name: "ham", id: "W424000")],
-        "N330000": [Option(name: "water", id: "N110000")],
-    ]
 }
 
 /// Presses on suggestions, so that each can be taken back.

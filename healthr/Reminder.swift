@@ -25,6 +25,8 @@ extension Snapshot {
             calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
         }
         var found: [Reminder] = []
+        // An agent's advice goes on the first reminder for its meal.
+        var advice = advice(at: now)
         // A week reaches the limit even with one meal a day.
         for offset in 0...7 {
             guard let day = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now)) else { break }
@@ -56,7 +58,13 @@ extension Snapshot {
                 // Two usual times can share a name; one reminder a name and day.
                 guard !notNow.contains(id), !found.contains(where: { $0.id == id }),
                       let at = calendar.date(bySettingHour: time / 60, minute: time % 60, second: 0, of: day) else { continue }
-                found.append(Reminder(id: id, meal: meal, mealTime: at, body: body))
+                var said = body
+                if let card = advice, let meant = card.mealTime, let by = card.by, let text = card.result,
+                   abs(at.timeIntervalSince(meant)) <= 90 * 60 {
+                    said += "\n\(by): \(text)"
+                    advice = nil
+                }
+                found.append(Reminder(id: id, meal: meal, mealTime: at, body: said))
                 if found.count == limit { return found }
             }
         }

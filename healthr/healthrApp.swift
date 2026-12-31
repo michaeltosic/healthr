@@ -21,6 +21,8 @@ struct HealthrApp: App {
         WindowGroup { HomeFrame() }
             .backgroundTask(.appRefresh(Reminders.taskID)) {
                 await Reminders.shared.askForBackgroundRefresh()
+                // What an agent wrote since the app was last open belongs on the next reminder.
+                await Meals.shared.sync()
                 await Reminders.shared.refresh()
             }
     }
@@ -217,6 +219,14 @@ struct HomeFrame: View {
                         .padding().frame(maxWidth: .infinity, alignment: .leading)
                         .background(panel, in: RoundedRectangle(cornerRadius: 24))
                 }.buttonStyle(.plain)
+                // Advice runs out by the clock alone.
+                TimelineView(.everyMinute) { context in
+                    if let advice = meals.store?.snapshot.advice(at: context.date) {
+                        AgentAdvice(card: advice)
+                            .padding().frame(maxWidth: .infinity, alignment: .leading)
+                            .background(panel, in: RoundedRectangle(cornerRadius: 24))
+                    }
+                }
                 Text("Today’s meals").font(.subheadline)
                 let today = meals.store?.snapshot.meals(on: Date()) ?? []
                 if today.isEmpty { Text("Nothing logged yet.").foregroundStyle(.secondary) }
@@ -543,7 +553,8 @@ struct HomeFrame: View {
                 Button("Propose without \(meals.host.name)", action: useOwnGoal).frame(minHeight: 44)
             }
             GoalCard(goal: meals.store?.snapshot.goal(on: Date()), eaten: eatenToday, note: goalNote, draft: $goalDraft,
-                     insight: meals.store?.snapshot.cards.filter { $0.by == nil }.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
+                     insight: meals.store?.snapshot.agentInsight ?? meals.store?.snapshot.cards.last { $0.by == nil && $0.result != nil },
+                     figures: figures, showNumber: { showNumber($0, $1, by: $2) }, undo: undoGoal, logAsFood: logAsFood)
         }
     }
 

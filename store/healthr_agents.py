@@ -1,24 +1,27 @@
 """The door agents use: the same tools over MCP and over plain HTTP, each behind the agent's own key.
 
-An agent sees meals, blocks, food goals, its own comments and cards and, with the health right only, the
-Apple Health numbers the phone sent. It never sees another agent's words, what the phone learned about
-foods, or a photo.
+An agent sees meals, blocks, food goals, its own words and cards and, with the health right only, the
+Apple Health numbers the phone sent. It never sees another agent's words or a photo. What the phone learned
+about foods is used to count a plate as the phone would, and is not listed.
 """
 import asyncio
 import contextlib
 import copy
 import datetime as dt
+import functools
 import hashlib
 import hmac
 import ipaddress
 import json
 import logging
-import math
+import re
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Header
@@ -26,15 +29,17 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route
 
+import healthr_food
+from healthr_food import MACROS as FOOD_GOALS, values
+
 # Swift writes a date as seconds from 2001.
 EPOCH_2001 = 978_307_200
 FOOD_AREA = "00000000-0000-0000-0000-000000000001"
-FOOD_GOALS = ("kcal", "protein", "carbs", "fat")
 NUMBERS = {"protein": "Protein", "kcal": "Calories", "sleep": "Sleep", "asleep": "Asleep by", "steps": "Steps",
            "weight": "Weight", "meals": "Meals logged"}
 # Mirrors Snapshot.firstHome in the app: what Home shows until it is changed, which the store is not sent.
@@ -46,14 +51,19 @@ FIRST_HOME = {
         ("steps", "today", 1), ("asleep", "today", 1), ("weight", "trend", 2)))
 }
 RIGHT_NAMES = {"read": "Read", "comment": "Comment", "correct": "Correct", "add_blocks": "Add blocks",
-               "health": "Apple Health numbers"}
+               "health": "Apple Health numbers", "goals": "Propose goals", "advice": "Write advice",
+               "insights": "Write insights"}
 OPEN_CARDS = 10
+# The longest sentence each place in the app is made for.
+TEXT_LIMIT = 200
+SKILLS = Path(__file__).resolve().parent.parent / "profile" / "skills"
 UNKNOWN_KEY = ("This key is switched off or unknown. In healthr, open the profile, then Agents: ask the person to "
                "switch Connected on, or to add an agent. Send the key as the header Authorization: Bearer <key>.")
 INSTRUCTIONS = (
     "healthr is one person's food diary. You act with your own key, everything you write carries your name, and "
     "the person can undo it. Read the resource healthr://guide (or GET /v1/agent/guide) once: it lists every "
-    "tool with a worked example. Start with read_days. To follow what happens, call read_events with the mark "
+    "tool with a worked example. Start with today: the goal, what was eaten, what is left and the next meal. "
+    "read_days looks further back. To follow what happens, call read_events with the mark "
     "from your last call. Name foods and grams only: the person's iPhone counts the numbers from its food "
     "table, so never send calories. Where the person corrected a meal, ask with put_card and the change. A refusal says "
     "what to send instead."
@@ -127,6 +137,41 @@ class PutCard(Args):
     change: Change | None = None
 
 
+class PlateCheck(Args):
+    items: Items
+    share: Share = 1
+
+
+def plain(text):
+    """One line with no control characters: the app shows it as it is, never as markup."""
+    return "".join(c for c in " ".join(text.split()) if unicodedata.category(c) != "Cc") if isinstance(text, str) else text
+
+
+Sentence = Annotated[str, BeforeValidator(plain), Field(min_length=1, max_length=TEXT_LIMIT)]
+
+
+class ProposeGoal(Args):
+    kcal: int = Field(ge=healthr_food.BOUNDS["kcal"][0], le=healthr_food.BOUNDS["kcal"][1])
+    protein: int = Field(ge=healthr_food.BOUNDS["protein"][0], le=healthr_food.BOUNDS["protein"][1])
+    carbs: int = Field(ge=healthr_food.BOUNDS["carbs"][0], le=healthr_food.BOUNDS["carbs"][1])
+    fat: int = Field(ge=healthr_food.BOUNDS["fat"][0], le=healthr_food.BOUNDS["fat"][1])
+    reason: Sentence | None = None
+
+
+class WriteAdvice(Args):
+    text: Sentence
+
+
+class InsightBlock(Args):
+    number: Literal["protein", "kcal", "sleep", "asleep", "steps", "weight", "meals"]
+    face: Literal["today", "trend", "pareto"] = "today"
+
+
+class WriteInsight(Args):
+    text: Sentence
+    block: InsightBlock | None = None
+
+
 class ReadCard(Args):
     id: Id
 
@@ -170,17 +215,6 @@ def to_app_time(moment, zone):
 
 def iso(seconds, zone):
     return dt.datetime.fromtimestamp(seconds + EPOCH_2001, zone).isoformat(timespec="minutes")
-
-
-def values(plate):
-    """The app's own sum: each row rounded, then the dial. A food without numbers is not counted."""
-    def rounded(x):
-        return math.floor(x + 0.5)
-    totals = {}
-    for key in FOOD_GOALS:
-        rows = [(i["food"]["per100g"].get(key) or 0) * (i["grams"] / 100) for i in plate["items"] if i.get("food")]
-        totals[key] = float(rounded(sum(rounded(x) for x in rows) * plate["share"]))
-    return totals
 
 
 def plate_items(items, before, others):
@@ -279,8 +313,9 @@ def view(key, record, zone):
 
 def card_view(record):
     data = record["data"]
-    return {"id": data["id"], "question": data.get("question"), "result": data.get("result"),
+    view = {"id": data["id"], "question": data.get("question"), "result": data.get("result"),
             "choices": data.get("choices"), "answered": data.get("answer") is not None, "answer": data.get("answer")}
+    return {**view, "goal": data["goal"]} if data.get("goal") else view
 
 
 class Door:
@@ -365,6 +400,75 @@ class Door:
             if past:
                 day["goal"] = {k: past[-1]["values"][k] for k in FOOD_GOALS if k in past[-1]["values"]}
         return {"mark": found["mark"], "days": list(days.values())}
+
+    def _diary(self):
+        """What today and plate_check count from, read at one moment."""
+        zone, found = self.store.time_zone(), self.store.records()
+        meals, goals, memory = [], [], {}
+        for record in found["records"]:
+            data = record["data"]
+            if record["kind"] == "entries" and data["kind"] == "meal":
+                meals.append((dt.datetime.fromtimestamp(data["time"] + EPOCH_2001, zone), record))
+            elif record["kind"] == "goals" and "kcal" in data["values"]:
+                goals.append(data)
+            elif record["kind"] == "memory" and record["id"] == "food":
+                memory = data
+        now = dt.datetime.now(zone)
+        return now, sorted(meals, key=lambda m: m[0]), sorted(goals, key=lambda g: g["from"]), memory
+
+    @staticmethod
+    def _goal(goals, day, zone):
+        past = [g for g in goals if iso(g["from"], zone)[:10] <= day.isoformat()]
+        return {m: healthr_food.rounded(past[-1]["values"].get(m, 0)) for m in FOOD_GOALS} if past else None
+
+    @staticmethod
+    def _eaten(meals, day):
+        return {m: sum(healthr_food.rounded(r["data"]["values"].get(m, 0)) for t, r in meals if t.date() == day)
+                for m in FOOD_GOALS}
+
+    def _next_meal(self, now, meals, goals):
+        coming = healthr_food.next_meal([t for t, _ in meals], now)
+        if not coming:
+            return None
+        day = coming["at"].date()
+        goal = self._goal(goals, day, now.tzinfo)
+        carries = goal and healthr_food.target(goal, self._eaten(meals, day), coming["open"])
+        return {"meal": coming["meal"], "at": coming["at"].isoformat(timespec="minutes"), "carries": carries}
+
+    def _today(self, key, args):
+        now, meals, goals, _ = self._diary()
+        goal, eaten = self._goal(goals, now.date(), now.tzinfo), self._eaten(meals, now.date())
+        return {"date": now.date().isoformat(), "time": now.strftime("%H:%M"), "goal": goal, "eaten": eaten,
+                "left": goal and {m: goal[m] - eaten[m] for m in FOOD_GOALS},
+                "meals": [entry_view(r, now.tzinfo) for t, r in meals if t.date() == now.date()],
+                "next_meal": self._next_meal(now, meals, goals)}
+
+    def _plate_check(self, key, args):
+        now, meals, goals, memory = self._diary()
+        plates = [plate_of(r["data"]) for _, r in sorted(meals, key=lambda m: m[1]["version"])]
+        # The diary's own foods keep their numbers, as for a meal an agent adds; the table counts the rest.
+        rows = plate_items(args.items, None, plates)
+        known = [row["food"] for plate in plates for row in plate["items"] if row.get("food")]
+        for row in rows:
+            if "food" not in row and (food := healthr_food.table().match(row["name"], memory, known)):
+                row["food"] = food
+        plate = {"items": rows, "share": args.share}
+        answer = {"items": [{"name": r["name"], "grams": r["grams"], "counted_as": r.get("food", {}).get("name")}
+                            for r in rows],
+                  "totals": {m: int(v) for m, v in values(plate).items()},
+                  "not_counted": [r["name"] for r in rows if "food" not in r], "food_data": healthr_food.CREDIT}
+        goal = self._goal(goals, now.date(), now.tzinfo)
+        if not goal:
+            return {**answer, "note": "No goal yet, so there is nothing to compare with. Propose one with "
+                                      "propose_goal."}
+        advised = healthr_food.advice(plate, goal, self._eaten(meals, now.date()),
+                                      healthr_food.meals_to_come([t for t, _ in meals], now), memory)
+        if not advised:
+            return {**answer, "note": "No food here is in the table. Name foods as a food table would."}
+        aim = advised["target"]
+        # Above zero the plate has too much, below it too little.
+        return {**answer, "target": aim, "gaps": {m: answer["totals"][m] - aim[m] for m in FOOD_GOALS},
+                "line": advised["line"], "fits": advised["fits"], "suggestions": advised["suggestions"]}
 
     def _read_events(self, key, args):
         events, mark = self._visible(key, args.since)
@@ -494,10 +598,57 @@ class Door:
                      "words": args.text, "time": time.time() - EPOCH_2001, "by": key.name}
             return self._write(db, key, "events", event["id"], event)
 
+    def _slot(self, key, slot, **fields):
+        """Each agent has one card in each place, so writing again replaces it and undo brings the earlier back."""
+        rid = str(uuid.uuid5(uuid.NAMESPACE_OID, f"{agent_id(key)}/{slot}")).upper()
+        card = {"id": rid, "slot": slot, "makerID": agent_id(key), "by": key.name, "time": time.time() - EPOCH_2001,
+                **{k: v for k, v in fields.items() if v is not None}}
+        with self.store._tx() as db:
+            return self._write(db, key, "cards", rid, card)
+
+    def _propose_goal(self, key, args):
+        energy = 4 * args.protein + 4 * args.carbs + 9 * args.fat
+        if abs(energy - args.kcal) > 50:
+            raise Refused(f"Those macros come to {energy} kcal (4 × protein + 4 × carbs + 9 × fat), not {args.kcal}. "
+                          "Change carbs or fat, or kcal, until the two are within 50.")
+        now, _, goals, _ = self._diary()
+        split = {m: getattr(args, m) for m in FOOD_GOALS}
+        current = self._goal(goals, now.date(), now.tzinfo)
+        if split == current:
+            raise Refused("That is the goal already, so there is nothing to confirm.")
+        def amounts(of):
+            # A number and its unit stay on one line of the card.
+            return (f"{of['kcal']:,}\u00a0kcal", f"{of['protein']}\u00a0g protein, {of['carbs']}\u00a0g carbs, "
+                    f"{of['fat']}\u00a0g fat")
+
+        energy, grams = amounts(split)
+        detail = f"{energy} a day\n{grams}"
+        if current:
+            detail += "\nNow: " + ", ".join(amounts(current))
+        if args.reason:
+            detail += f"\n{args.reason}"
+        done = self._slot(key, "goal", question="Set this goal?", choices=["Set goal", "Not now"], detail=detail,
+                          goal={m: float(v) for m, v in split.items()})
+        return {**done, "note": "It counts only after the person presses Set goal. read_card tells you their answer."}
+
+    def _write_advice(self, key, args):
+        now, meals, goals, _ = self._diary()
+        coming = self._next_meal(now, meals, goals)
+        if not coming:
+            raise Refused("No meal is coming that advice could be for.")
+        at = dt.datetime.fromisoformat(coming["at"])
+        done = self._slot(key, "advice", result=args.text, mealTime=to_app_time(at, now.tzinfo))
+        return {**done, "for": {"meal": coming["meal"], "at": coming["at"]}}
+
+    def _write_insight(self, key, args):
+        block = args.block and {"number": args.block.number, "face": args.block.face, "size": 2}
+        return self._slot(key, "insight", result=args.text, block=block)
+
     def _card(self, db, key, **fields):
         open_cards = db.execute(
             "SELECT COUNT(*) FROM records WHERE kind='cards' AND deleted IS NULL AND json_extract(data, '$.makerID')=?"
-            " AND json_extract(data, '$.answer') IS NULL", (agent_id(key),)).fetchone()[0]
+            " AND json_extract(data, '$.answer') IS NULL AND json_extract(data, '$.slot') IS NULL",
+            (agent_id(key),)).fetchone()[0]
         if open_cards >= OPEN_CARDS:
             raise Refused(f"{OPEN_CARDS} of your cards still wait, and the person sees one at a time. Ask read_card "
                           "for their answers, or undo a card you no longer need.")
@@ -556,7 +707,8 @@ class Door:
 
     def _change_block(self, key, args):
         if args.face is None and args.size is None:
-            raise Refused('Send face or size, such as {"id": "…", "version": 0, "face": "trend"}.')
+            raise Refused('Send face or size, such as {"id": "…", "version": 0, "face": "trend"}. A block keeps its '
+                          "number: for another number, offer a new block with offer_block.")
         with self.store._tx() as db:
             data = self._own_block(db, args)
             data.update({k: v for k, v in (("face", args.face), ("size", args.size)) if v is not None})
@@ -614,11 +766,18 @@ class Door:
     async def _list_resources(self, context, params):
         return types.ListResourcesResult(resources=[types.Resource(
             uri="healthr://guide", name="guide", title="How to use healthr", mime_type="text/markdown",
-            description="Every tool with a worked example.")])
+            description="Every tool with a worked example.")] + [types.Resource(
+            uri=f"healthr://skills/{name}", name=name, title=name.replace("-", " ").capitalize(),
+            mime_type="text/markdown", description=skill["description"]) for name, skill in skills().items()])
 
     async def _read_resource(self, context, params):
+        uri = str(params.uri)
+        texts = {"healthr://guide": GUIDE,
+                 **{f"healthr://skills/{name}": skill["text"] for name, skill in skills().items()}}
+        if uri not in texts:
+            raise MCPError(types.INVALID_PARAMS, f"There is no resource {uri}. Read one of: {', '.join(texts)}.")
         return types.ReadResourceResult(contents=[
-            types.TextResourceContents(uri="healthr://guide", mime_type="text/markdown", text=GUIDE)])
+            types.TextResourceContents(uri=uri, mime_type="text/markdown", text=texts[uri])])
 
     def add_routes(self, app):
         door = self
@@ -648,6 +807,15 @@ class Door:
                 return JSONResponse({"error": UNKNOWN_KEY}, 401)
             return PlainTextResponse(GUIDE, media_type="text/markdown")
 
+        @app.get("/v1/agent/skills/{name}")
+        def skill(name: str, authorization: Annotated[str, Header()] = ""):
+            if not door.agent({"authorization": authorization}):
+                return JSONResponse({"error": UNKNOWN_KEY}, 401)
+            found = skills().get(name)
+            if not found:
+                return JSONResponse({"error": f"There is no skill {name}. Read one of: {', '.join(skills())}."}, 404)
+            return PlainTextResponse(found["text"], media_type="text/markdown")
+
         @app.post("/v1/agent/{name}")
         async def tool(name: str, request: Request):
             body = await request.body()
@@ -657,6 +825,16 @@ class Door:
                 return JSONResponse({"error": "Send a JSON object of the tool's arguments, or no body."}, 422)
             status, answer = await asyncio.to_thread(door.call, request.headers, name, arguments)
             return JSONResponse(answer, status)
+
+
+@functools.cache
+def skills():
+    """The ready profile's skills by name, which the interface serves as they are."""
+    found = {}
+    for file in sorted(SKILLS.glob("*/SKILL.md")):
+        text = file.read_text(encoding="utf-8")
+        found[file.parent.name] = {"text": text, "description": re.search(r"^description: (.+)$", text, re.M)[1]}
+    return found
 
 
 def describe(kind, before, after, zone):
@@ -670,6 +848,12 @@ def describe(kind, before, after, zone):
         return f"Corrected a meal: {', '.join(differences(before, after, zone)) or meal_name(data)}"
     if kind == "events":
         return f"{'Took back a comment' if after is None else 'Commented'}: {data.get('words')}"
+    if kind == "cards" and data.get("slot"):
+        what = {"goal": "Proposed a goal", "advice": "Wrote advice", "insight": "Wrote an insight"}[data["slot"]]
+        text = data.get("result") or ", ".join(data.get("detail", "").split("\n")[:2]).replace("\u00a0", " ")
+        if after is None:
+            return f"Took back: {what}: {text}"
+        return f"{what}: {text}" + (f" (answered {data['answer']})" if data.get("answer") else "")
     if kind == "cards":
         what = "Offered a block" if data.get("block") else "Asked" if data.get("question") else "Told you"
         return f"{'Took back: ' if after is None else ''}{what}: {data.get('question') or data.get('result')}"
@@ -719,9 +903,49 @@ def _tool(right, args, about, example, result):
 ENTRY = "6F1C2A90-0000-4000-8000-000000000001"
 BLOCK = "00000000-0000-0000-0001-000000000004"
 CARD = "6F1C2A90-0000-4000-8000-000000000002"
+# Made up, unlike BLOCK: an example sent as written must not change a block the person has.
+OWN_BLOCK = "6F1C2A90-0000-4000-8000-000000000003"
 WRITTEN = {"id": ENTRY, "version": 42, "change": 42}
 MEAL = [{"name": "rice", "grams": 180}, {"name": "chicken breast", "grams": 150}]
+GOAL = {"kcal": 1900, "protein": 140, "carbs": 210, "fat": 55, "reason": "More protein, as you asked."}
 TOOLS = {
+    "today": _tool(
+        "read", Nothing, "One call for the day: the goal, what was eaten with its rows, what is left, and the next "
+        "meal with its usual time and what it should carry. goal and left are null until there is a goal.", {},
+        {"date": "2026-05-04", "time": "15:00", "goal": {"kcal": 1900, "protein": 110, "carbs": 240, "fat": 55},
+         "eaten": {"kcal": 630, "protein": 40, "carbs": 70, "fat": 12},
+         "left": {"kcal": 1270, "protein": 70, "carbs": 170, "fat": 43},
+         "meals": [{"id": ENTRY, "version": 40, "time": "2026-05-04T12:30+02:00", "items": [{"name": "rice",
+                    "grams": 180, "counted": True}], "values": {"kcal": 630}}],
+         "next_meal": {"meal": "snack", "at": "2026-05-04T16:00+02:00",
+                       "carries": {"kcal": 635, "protein": 35, "carbs": 85, "fat": 22}}}),
+    "plate_check": _tool(
+        "read", PlateCheck, "Count a plate before it is eaten, from the food table: totals, how far they are from "
+        "what this meal should carry (gaps; below zero is too little), and the changes the app would offer. "
+        "Nothing is written.", {"items": [{"name": "chili con carne", "grams": 300}]},
+        {"items": [{"name": "chili con carne", "grams": 300, "counted_as": "Chili con carne"}],
+         "totals": {"kcal": 540, "protein": 34, "carbs": 30, "fat": 30}, "not_counted": [],
+         "target": {"kcal": 635, "protein": 35, "carbs": 85, "fat": 22},
+         "gaps": {"kcal": -95, "protein": -1, "carbs": -55, "fat": 8}, "fits": False,
+         "line": "Before you eat: 30 g of fat here. About 22 g keeps you on your goal.",
+         "suggestions": [{"title": "Take half the chili con carne", "changes": "15 g less fat, 270 kcal less",
+                          "items": [{"name": "chili con carne", "grams": 150}]}]}),
+    "propose_goal": _tool(
+        "goals", ProposeGoal, "Propose a goal for a day: kcal and grams of protein, carbs and fat, where 4 × protein "
+        "+ 4 × carbs + 9 × fat is within 50 of kcal. The person sees it on a card and it counts only once they press "
+        "Set goal. Your next proposal replaces this one. reason is one short sentence for the card.",
+        GOAL, {**WRITTEN, "id": CARD, "note": "It counts only after the person presses Set goal."}),
+    "write_advice": _tool(
+        "advice", WriteAdvice, f"Advice for the next meal, in at most {TEXT_LIMIT} characters of plain text. It shows "
+        "on Home, on the card of a meal about to be logged and in the next reminder, until a meal is logged. Your "
+        "next advice replaces this one.", {"text": "Lentils or skyr tonight would close your protein gap."},
+        {**WRITTEN, "id": CARD, "for": {"meal": "dinner", "at": "2026-05-04T19:00+02:00"}}),
+    "write_insight": _tool(
+        "insights", WriteInsight, f"One sentence about what you noticed, at most {TEXT_LIMIT} characters of plain "
+        "text, on the person's goal card. block shows one number beside it: number is one of " + ", ".join(NUMBERS)
+        + "; face is today, trend or pareto. Your next insight replaces this one.",
+        {"text": "You reach your protein on the days you have it at breakfast.",
+         "block": {"number": "protein", "face": "trend"}}, {**WRITTEN, "id": CARD}),
     "read_days": _tool(
         "read", ReadDays, "Meals, totals and goal of each day, the last 7 unless from and to say otherwise. With the "
         "health right also the Apple Health numbers the person sends.", {"from": "2026-05-04", "to": "2026-05-05"},
@@ -758,9 +982,9 @@ TOOLS = {
         + ", ".join(NUMBERS) + "; face is today, trend or pareto; size 1 or 2.",
         {"number": "protein", "face": "trend", "size": 2}, {**WRITTEN, "id": CARD}),
     "change_block": _tool("add_blocks", ChangeBlock, "Change the face or size of a block on Home.",
-                          {"id": BLOCK, "version": 0, "face": "trend"}, {**WRITTEN, "id": BLOCK}),
+                          {"id": OWN_BLOCK, "version": 7, "face": "trend"}, {**WRITTEN, "id": OWN_BLOCK}),
     "remove_block": _tool("add_blocks", RemoveBlock, "Take a block off Home. undo brings it back.",
-                          {"id": BLOCK, "version": 0}, {**WRITTEN, "id": BLOCK}),
+                          {"id": OWN_BLOCK, "version": 7}, {**WRITTEN, "id": OWN_BLOCK}),
     "undo": _tool(None, Undo, "Undo your own change from the last 30 days, by the change number a write returned.",
                   {"change": 42}, {"change": 43}),
 }
@@ -772,14 +996,26 @@ GUIDE = "\n".join([
     "- Plain HTTP: POST /v1/agent/<tool> with the arguments as a JSON object and the same header. "
     "The answer is JSON; a refusal is {\"error\": what to send instead}.", "",
     "## Rights", "",
-    "The person switches each on or off: read, comment, correct, add blocks and Apple Health numbers. "
-    "Apple Health numbers start off. There are no photos here: they stay on the person's iPhone.", "",
+    "The person switches each on or off: read, comment, correct, add blocks, Apple Health numbers, propose goals, "
+    "write advice and write insights. Apple Health numbers, goals, advice and insights start off; a refusal names "
+    "the switch to ask for. There are no photos here: they stay on the person's iPhone.", "",
+    "## Skills", "",
+    "How to do three things well. They are here in full, so there is nothing more to fetch; each is also the "
+    "resource healthr://skills/<name> and GET /v1/agent/skills/<name>.", "",
+    # Without its front matter, and one level under this section.
+    *[re.sub(r"^# ", "### ", skill["text"].split("---\n", 2)[2].strip()) + "\n" for skill in skills().values()],
     "## Good to know", "",
     "- A meal's numbers come from the iPhone's food table. Name a food as plainly as a food table would "
     "(\"rice\", \"chicken breast\"); a new one counts once the iPhone has opened.",
     "- Every write returns a change number for undo, and a record's version. Send the version you read; "
     "if it changed meanwhile you are told the new one.",
-    "- What the person corrected stays. Ask with put_card and the exact change before you make it.",
+    "- What the person corrected stays. Ask with put_card and the exact change before you make it:",
+    "", "    POST /v1/agent/put_card",
+    "    " + json.dumps({"entry": ENTRY, "question": "May I make this change?", "change": {"share": 0.5}}),
+    "", "  When read_card answers Yes, send the same change with that card's id as card:", "",
+    "    POST /v1/agent/correct_entry",
+    "    " + json.dumps({"id": ENTRY, "version": 42, "share": 0.5, "card": CARD}), "",
+    "- Calendars and other services are yours to read; write here only what you conclude from them.",
     "- Wake: if the person gave you a wake address, a POST with the body {} arrives when something is new. "
     "Check X-Healthr-Signature: \"v1=\" + hex HMAC-SHA256 of \"<X-Healthr-Timestamp>.{}\" with your wake "
     "secret, and refuse a timestamp older than five minutes. Then call read_events with your last mark.", "",

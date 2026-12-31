@@ -26,6 +26,42 @@ enum FoodCredit {
     static let barcodes = "Product data from Open Food Facts, under the Open Database License (ODbL)."
 }
 
+/// The word lists and close matches that the app and the home store share, so that both count a plate alike.
+struct FoodRules: Decodable {
+    struct Option: Decodable {
+        var name: String
+        var id: String
+        /// Nil keeps the grams of the food it replaces.
+        var grams: Int?
+    }
+
+    var ignored: Set<String>
+    var synonyms: [String: String]
+    /// Words for the cut or shape, which do not change what the food is.
+    var parts: Set<String>
+    /// Plain words whose everyday meaning is not the plainest row of the table: people who say
+    /// "rice" or "egg" ate it cooked, and "milk" or "butter" is one particular row among many.
+    var defaults: [String: String]
+    var additions: [Option]
+    /// Close matches are listed by hand, by food id: the table's own neighbours of a name are its raw, dried
+    /// and flour rows, which nobody puts on a plate instead.
+    var swaps: [String: [Option]]
+
+    static let shared: FoodRules = {
+        #if SWIFT_PACKAGE
+        let bundle = Bundle.module
+        #else
+        let bundle = Bundle.main
+        #endif
+        // The file ships inside the app, so failing to read it is a broken build.
+        guard let url = bundle.url(forResource: "food_rules", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let rules = try? JSONDecoder().decode(FoodRules.self, from: data)
+        else { fatalError("food_rules.json is missing or unreadable") }
+        return rules
+    }()
+}
+
 /// What the person taught the app: which food their words mean and how much they usually eat.
 struct FoodMemory: Codable, Equatable {
     private(set) var choices: [String: String] = [:]
@@ -63,6 +99,8 @@ enum FoodMatch: Equatable {
 }
 
 struct FoodTable {
+    private static let defaults = Dictionary(uniqueKeysWithValues: FoodRules.shared.defaults.map { (key($0.key), $0.value) })
+
     private struct Row {
         var food: FoodFacts
         var words: [(text: String, aside: Bool)]
@@ -150,9 +188,6 @@ struct FoodTable {
         return cost
     }
 
-    private static let ignored: Set<String> = ["a", "an", "the", "of", "some", "my", "and", "with", "in", "min", "max"]
-    private static let synonyms = ["yoghurt": "yogurt", "cooked": "boiled", "soy": "soya", "chilli": "chili"]
-
     private static func words(_ text: String) -> [(text: String, aside: Bool)] {
         let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
         var result: [(String, Bool)] = []
@@ -162,7 +197,7 @@ struct FoodTable {
             if character.isLetter { word.append(character); continue }
             if !word.isEmpty {
                 let stem = singular(word)
-                if !ignored.contains(stem) { result.append((synonyms[stem] ?? stem, depth > 0)) }
+                if !FoodRules.shared.ignored.contains(stem) { result.append((FoodRules.shared.synonyms[stem] ?? stem, depth > 0)) }
                 word = ""
             }
             if character == "(" { depth += 1 }
@@ -177,23 +212,4 @@ struct FoodTable {
         if word.hasSuffix("oes") { return String(word.dropLast(2)) }
         return String(word.dropLast())
     }
-
-    /// Plain words whose everyday meaning is not the plainest row of the table: people who say
-    /// "rice" or "egg" ate it cooked, and "milk" or "butter" is one particular row among many.
-    private static let defaults: [String: String] = Dictionary(uniqueKeysWithValues: [
-        ("almond", "H210100"), ("almond milk", "H800000"), ("bacon", "W415082"), ("beer", "P163000"),
-        ("bell pepper", "G543100"), ("cherry tomatoes", "G561100"), ("cream cheese", "M710800"), ("ham", "W424000"),
-        ("bread", "B311000"), ("brown rice", "C351032"), ("butter", "Q630000"), ("cheddar", "M303700"),
-        ("chicken breast", "V416182"), ("chickpeas", "H720902"), ("chips", "K280100"), ("coffee", "N410100"),
-        ("cola", "N330000"), ("couscous", "C119232"), ("egg", "E111132"), ("french fries", "K130592"),
-        ("fried egg", "E111182"), ("greek yogurt", "M141500"), ("ice cream", "S241000"), ("ketchup", "R141100"),
-        ("kidney beans", "H742132"), ("lentils", "H730132"), ("mayonnaise", "Q991000"), ("milk", "M111300"),
-        ("mozzarella", "M032100"), ("muesli", "C512600"), ("mushroom", "K701100"), ("oat milk", "C660000"),
-        ("oatmeal", "X9A2120"), ("oats", "C133000"), ("pasta", "E401032"), ("porridge", "X9A2120"),
-        ("potato", "X610042"), ("quark", "M713300"), ("quinoa", "C118032"), ("raw rice", "C352000"), ("red onion", "G480100"),
-        ("rice", "X820162"), ("salmon", "T410082"), ("soy milk", "H841100"), ("spaghetti", "E401032"),
-        ("sugar", "S111000"), ("sweet potato", "K420132"), ("tea", "N630000"), ("tuna", "T121902"),
-        ("water", "N110000"), ("white bread", "B311000"), ("whole milk", "M111300"),
-        ("whole wheat bread", "B111000"), ("wine", "P2A3000"), ("yogurt", "M141300"),
-    ].map { (key($0.0), $0.1) })
 }
