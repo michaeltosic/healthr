@@ -76,7 +76,7 @@ Treat the key like a password. It reads this profile's conversations and schedul
 
 ## 5. Connect the app
 
-In healthr, tap the host's face in the field to open the profile. Under **Your Hermes**, enter the address and the key and connect. The app sends a sample photo to check that the model sees pictures. Give the host its name and color there.
+In healthr, tap the host's face in the field to open the profile, then **Your Hermes**. Enter the address and the key and connect. The app sends a sample photo to check that the model sees pictures. The host's name and color are on the profile.
 
 Then try it: ask what to eat tonight, say "more protein", ask for your protein trend on Home, and take a photo of a meal. Say "that was two eggs, not three" about a logged meal. Each offer shows as a card and counts only after your yes.
 
