@@ -83,8 +83,9 @@ struct HermesChat: Identifiable, Equatable {
         return source == "telegram" && telegram != nil && user == telegram && !Self.namesSender(preview)
     }
 
-    /// Hermes starts each message of a group or thread that people share with "[Name] ", after its own
-    /// notes, which also open with a bracket: a swipe-reply's quote, a loaded skill, an attachment.
+    /// Hermes starts each message of a group or thread that people share with "[Name] ", or with "[Name|id]"
+    /// on a line of its own where it follows a whole Telegram group. Its own notes come before that and also
+    /// open with a bracket: a swipe-reply's quote, a loaded skill, an attachment.
     static func namesSender(_ text: String) -> Bool {
         // A group's earlier talk comes before this line.
         if text.contains("\n[New message]\n") { return true }
@@ -94,7 +95,7 @@ struct HermesChat: Identifiable, Equatable {
             guard let end = rest.range(of: rest.hasPrefix("[Replying to") ? "\"]\n\n" : "]\n\n") else { return false }
             rest = rest[end.upperBound...]
         }
-        return rest.range(of: #"^\[[^\[\]\n]+\] "#, options: .regularExpression) != nil
+        return rest.range(of: #"^\[[^\[\]\n]+(\] |\|[^\[\]|\s]+\](\s|$))"#, options: .regularExpression) != nil
     }
 
     var sourceName: String {
