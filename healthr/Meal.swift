@@ -207,6 +207,8 @@ struct MealVersion: Codable, Equatable {
     var plate: Plate
     var time: Date
     var makerID: UUID
+    /// The name of the agent's key, when an agent made this version.
+    var by: String? = nil
 }
 
 struct UsualMeal: Equatable, Identifiable {

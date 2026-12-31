@@ -507,6 +507,37 @@ final class Meals {
         save { $0.synced?.read = false }
     }
 
+    /// What the profile card shows of agents, and its switches. Each throws what the store said.
+    func agents() async throws -> Agents {
+        guard let link else { return Agents() }
+        return try await client.agents(link)
+    }
+
+    func addAgent(name: String, wake: String) async throws -> NewAgent {
+        guard let link else { throw StoreError.unreachable }
+        return try await client.addAgent(name: name, wake: wake, to: link)
+    }
+
+    func setRights(_ rights: [String], agent: Int) async throws {
+        guard let link else { throw StoreError.unreachable }
+        try await client.setRights(rights, agent: agent, at: link)
+    }
+
+    func switchOff(agent: Int) async throws {
+        guard let link else { throw StoreError.unreachable }
+        try await client.switchOff(agent: agent, at: link)
+    }
+
+    func undo(change: Int) async throws {
+        guard let link else { throw StoreError.unreachable }
+        try await client.undo(change: change, at: link)
+        await sync()
+    }
+
+    func answer(card: UUID, _ answer: String) {
+        save { $0.update { $0.answer(card: card, answer) } }
+    }
+
     /// Keeps the diary on the phone and what the store already has.
     func disconnectStore() {
         do {
@@ -545,11 +576,25 @@ final class Meals {
     /// True when the store answered.
     private func copy(to link: StoreLink) async throws -> Bool {
         var answered = false
-        if store?.synced?.read != true || store?.synced?.store != link.store {
-            let records = try await client.records(link)
-            answered = true
-            guard self.link == link, var merged = store else { return answered }
-            try merged.restore(records, from: link.store)
+        let state = store?.synced
+        let mark = state?.read == true && state?.store == link.store ? state?.mark : nil
+        let pulled = try await client.records(link, since: mark ?? -1)
+        answered = true
+        guard self.link == link, var merged = store else { return answered }
+        if mark == nil || !pulled.records.isEmpty || pulled.mark != mark {
+            let taken: [StoreRecord]
+            if let mark {
+                // A store put back from a backup counts again from its older mark.
+                if pulled.mark < mark {
+                    let versions = merged.synced?.versions?.mapValues { min($0, pulled.mark) }
+                    merged.synced?.versions = versions
+                }
+                taken = try merged.take(pulled.records)
+            } else {
+                taken = try merged.restore(pulled.records, from: link.store)
+            }
+            try merged.count(taken, item: item, by: Self.person)
+            merged.synced?.mark = pulled.mark
             guard save({ $0 = merged }) else { throw CocoaError(.fileWriteUnknown) }
         }
         // Each version goes once a pass, so a record that never counts as sent cannot keep the loop alive.
@@ -559,9 +604,15 @@ final class Meals {
             if batch.isEmpty { break }
             tried.formUnion(batch.map { $0.key + ($0.hash ?? "") })
             guard save({ $0.sending(batch) }) else { break }
-            try await client.write(batch, to: link)
+            let answer = try await client.write(batch, to: link)
             answered = true
-            guard self.link == link, save({ $0.sent(batch) }) else { break }
+            guard self.link == link, var next = store else { break }
+            let refused = Set(answer.kept.map(\.key))
+            next.sent(batch.filter { !refused.contains($0.key) }, versions: answer.versions)
+            if !answer.kept.isEmpty {
+                try next.count(next.take(answer.kept, forced: true), item: item, by: Self.person)
+            }
+            guard save({ $0 = next }) else { break }
         }
         return answered
     }

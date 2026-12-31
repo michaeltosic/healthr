@@ -1,0 +1,127 @@
+import XCTest
+@testable import healthr
+
+/// Intents are those of the task "let any agent read, react, ask and add blocks": what an agent writes shows in
+/// the app with its name, one card at a time, and the person's own change is not overwritten. The write order is
+/// the one decided for the finding on the merged home store. The store's answers below are its own, for an
+/// invented meal.
+@MainActor
+final class AgentSyncTests: XCTestCase {
+    private let link = StoreLink(address: URL(string: "made-up://store")!, key: "made-up", store: "first")
+    private let meal = "151DA5DA-6ECD-4703-90D6-FD76F894BA45"
+
+    private var answer: String {
+        """
+        {"store":"first","mark":4,"records":[\
+        {"kind":"entries","id":"\(meal)","data":{"areaID":"00000000-0000-0000-0000-000000000001","id":"\(meal)",\
+        "kind":"meal","makerID":"A9E00000-0000-4000-8000-000000000002","meal":[{"by":"Robin",\
+        "makerID":"A9E00000-0000-4000-8000-000000000002","plate":{"items":[{"grams":180,"name":"rice","usual":false}],\
+        "share":1},"time":820411045.16}],"photos":[],"time":799583400.0,\
+        "values":{"carbs":0.0,"fat":0.0,"kcal":0.0,"protein":0.0},"words":"rice"},"version":1},\
+        {"kind":"events","id":"85DB524A-6161-40E9-8CD7-DCD126FBDB3C","data":{"by":"Robin",\
+        "changeID":"252AC3E0-D91C-4313-80C5-9E62AB378026","entryID":"\(meal)",\
+        "id":"85DB524A-6161-40E9-8CD7-DCD126FBDB3C","makerID":"A9E00000-0000-4000-8000-000000000002",\
+        "time":820411045.17,"words":"A light lunch."},"version":2},\
+        {"kind":"cards","id":"695211D4-2ABA-4259-8884-3B1D4B1D20D5","data":{"by":"Robin",\
+        "id":"695211D4-2ABA-4259-8884-3B1D4B1D20D5","makerID":"A9E00000-0000-4000-8000-000000000002",\
+        "result":"Two meals logged.","time":820411045.19},"version":4},\
+        {"kind":"cards","id":"26FCAAA2-E802-4112-84BD-9211CC82781A","data":{"block":{"face":"trend",\
+        "number":"steps","size":2},"by":"Robin","choices":["Add","Not now"],\
+        "id":"26FCAAA2-E802-4112-84BD-9211CC82781A","makerID":"A9E00000-0000-4000-8000-000000000002",\
+        "question":"Add a Steps block to Home?","time":820411045.18},"version":3}],"removed":[]}
+        """
+    }
+
+    private actor Writes {
+        private(set) var items: [[String: Any]] = []
+        func add(_ body: Data) throws {
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            items += try XCTUnwrap(object["records"] as? [[String: Any]])
+        }
+    }
+
+    private func records() async throws -> [StoreRecord] {
+        let answer = Data(answer.utf8)
+        let client = StoreClient(send: { (answer, HTTPURLResponse(url: $0.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) })
+        return try await client.records(link).records
+    }
+
+    private func connected() async throws -> LocalStore {
+        var store = LocalStore()
+        try store.restore(try await records(), from: "first")
+        return store
+    }
+
+    private func record(_ kind: String, _ id: String, _ version: Int, _ value: some Encodable) throws -> StoreRecord {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return StoreRecord(kind: kind, id: id, json: try encoder.encode(value), version: version)
+    }
+
+    func testAnAgentsMealIsCountedByThePhoneAndOnlyThatGoesBack() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let writes = Writes(), answer = Data(answer.utf8), link = link
+        let meals = Meals(support: folder, saved: { nil }, savedStore: { link }, client: StoreClient(send: { request in
+            if let body = request.httpBody { try await writes.add(body) }
+            return (request.httpBody == nil ? answer : Data("{}".utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }))
+        await meals.sync()
+        let diary = try XCTUnwrap(meals.store).snapshot
+        XCTAssertEqual(diary.entries.first?.values["kcal"], 202)
+        XCTAssertEqual(diary.entries.first?.meal?.first?.by, "Robin")
+        XCTAssertEqual(diary.comments(on: try XCTUnwrap(UUID(uuidString: meal))).map(\.words), ["A light lunch."])
+        let sent = await writes.items
+        XCTAssertEqual(sent.map { $0["id"] as? String }, [meal])
+        XCTAssertEqual(sent.first?["base"] as? Int, 1)
+        XCTAssertEqual(sent.first?["counted"] as? Bool, true)
+    }
+
+    func testOneCardWaitsAtATimeAndAddPutsTheOfferedBlockOnHome() async throws {
+        var store = try await connected()
+        let offer = try XCTUnwrap(store.snapshot.agentCard)
+        XCTAssertEqual(offer.question, "Add a Steps block to Home?")
+        store.update { $0.answer(card: offer.id, "Add") }
+        XCTAssertEqual(store.snapshot.home.count, 8)
+        XCTAssertEqual(store.snapshot.home.last.map { [$0.number, $0.face] }, ["steps", "trend"])
+        XCTAssertEqual(try store.waiting().first { $0.key == "cards/" + offer.id.uuidString }?.base, 3)
+        let result = try XCTUnwrap(store.snapshot.agentCard)
+        XCTAssertEqual(result.result, "Two meals logged.")
+        store.update { $0.answer(card: result.id, "Got it") }
+        XCTAssertNil(store.snapshot.agentCard)
+    }
+
+    func testAnUnsentChangeStaysUntilTheStoreRefusesIt() async throws {
+        var store = try await connected()
+        var mine = try XCTUnwrap(store.snapshot.entries.first)
+        var theirs = mine
+        mine.words = "rice bowl"
+        theirs.words = "rice from the other phone"
+        store.update { $0.entries[0] = mine }
+        let newer = try record("entries", meal, 9, theirs)
+        try store.take([newer])
+        XCTAssertEqual(store.snapshot.entries.first?.words, "rice bowl")
+        // The store is told what this phone last saw, so it can tell that the other phone came after.
+        XCTAssertEqual(try store.waiting().first { $0.key == newer.key }?.base, 1)
+        try store.take([newer], forced: true)
+        XCTAssertEqual(store.snapshot.entries.first?.words, "rice from the other phone")
+        XCTAssertFalse(try store.waiting().contains { $0.key == newer.key })
+    }
+
+    func testAMealRemovedElsewhereLeavesThisPhoneAndIsNotSentBack() async throws {
+        var store = try await connected()
+        try store.take([StoreRecord(kind: "entries", id: meal, json: nil, version: 9)])
+        XCTAssertTrue(store.snapshot.entries.isEmpty)
+        XCTAssertFalse(try store.waiting().contains { $0.key == "entries/" + meal })
+    }
+
+    func testAnAgentsChangeToAFirstBlockKeepsTheOthersOnHome() async throws {
+        var store = try await connected()
+        var block = Snapshot.firstHome[0]
+        block.face = "trend"
+        try store.take([try record("blocks", block.id.uuidString, 9, block)])
+        XCTAssertEqual(store.snapshot.home.map(\.id), Snapshot.firstHome.map(\.id))
+        XCTAssertEqual(store.snapshot.home.first?.face, "trend")
+    }
+}

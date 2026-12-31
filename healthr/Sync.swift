@@ -12,6 +12,13 @@ struct SyncState: Codable, Equatable {
     var sent: [String: String] = [:]
     /// When a sent record left the diary, so that its 30 days start then and not when it is sent.
     var removed: [String: Date] = [:]
+    // Optional so that diaries saved before agents still open.
+    /// The version of each record this phone last saw, which its writes name.
+    var versions: [String: Int]?
+    /// The store's newest change this phone has taken in.
+    var mark: Int?
+    /// Hashes of records that only had foods counted, which must not pass for the person's correction.
+    var counted: [String: String]?
 }
 
 struct StoreLink: Codable, Equatable {
@@ -57,6 +64,9 @@ struct StoreRecord {
     /// Nil removes it.
     var json: Data?
     var removed: Date?
+    var version = 0
+    var base: Int?
+    var counted = false
 
     var key: String { kind + "/" + id }
     var hash: String? { json.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } }
@@ -97,38 +107,41 @@ extension Snapshot {
                    + (homeSet == true ? [homeKey] : []))
     }
 
-    /// Adds what the store has and this diary lacks. What the diary has stays as it is, and what
-    /// it sent and then removed stays removed.
-    mutating func restore(_ records: [StoreRecord], removedHere: Set<String>) throws {
-        let have = recordKeys.union(removedHere)
-        let decoder = JSONDecoder()
-        var order: [UUID]?
-        for record in records {
-            guard let json = record.json else { continue }
-            // One record holds everything learned about food, so the two are merged food by food.
-            if record.key == memoryKey, var own = foodMemory {
-                own.add(try decoder.decode(FoodMemory.self, from: json))
-                foodMemory = own
-            }
-            if have.contains(record.key) { continue }
-            switch record.kind {
-            case "areas": areas.append(try decoder.decode(Area.self, from: json))
-            case "entries": entries.append(try decoder.decode(Entry.self, from: json))
-            case "events": events.append(try decoder.decode(Event.self, from: json))
-            case "blocks": blocks.append(try decoder.decode(Block.self, from: json))
-            case "cards": cards.append(try decoder.decode(Card.self, from: json))
-            case "goals": goals.append(try decoder.decode(Goal.self, from: json))
-            case "memory" where record.id == "home": order = try decoder.decode(HomeOrder.self, from: json).order
-            case "memory": foodMemory = try decoder.decode(FoodMemory.self, from: json)
-            default: continue
-            }
+    /// The store's version of one record, or with no `json` its removal.
+    mutating func apply(_ record: StoreRecord) throws {
+        func put<Item: Decodable & Identifiable>(_ list: inout [Item]) throws where Item.ID == UUID {
+            guard let json = record.json else { return list.removeAll { $0.id.uuidString == record.id.uppercased() } }
+            let item = try JSONDecoder().decode(Item.self, from: json)
+            if let index = list.firstIndex(where: { $0.id == item.id }) { list[index] = item } else { list.append(item) }
         }
-        // The store lists records in the order they first arrived, not the order the person gave the blocks.
-        if let order {
-            homeSet = true
-            let place = Dictionary(order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
-            blocks.sort { place[$0.id, default: order.count] < place[$1.id, default: order.count] }
+        switch record.kind {
+        case "areas": try put(&areas)
+        case "entries": try put(&entries)
+        case "events": try put(&events)
+        case "blocks": try put(&blocks)
+        case "cards": try put(&cards)
+        case "goals": try put(&goals)
+        default: break
         }
+    }
+
+    /// The oldest card an agent put up that still waits. Home shows one at a time.
+    var agentCard: Card? {
+        cards.filter { $0.by != nil && $0.answer == nil }.min { ($0.time ?? .distantPast) < ($1.time ?? .distantPast) }
+    }
+
+    mutating func answer(card id: UUID, _ answer: String) {
+        guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
+        cards[index].answer = answer
+        if answer == "Add", let offer = cards[index].block {
+            editHome { $0.append(Block(id: UUID(), number: offer.number, face: offer.face, size: offer.size,
+                                       parts: [], homePosition: nil, widget: false)) }
+        }
+    }
+
+    func comments(on entry: UUID) -> [Event] {
+        events.filter { $0.entryID == entry && $0.words != nil }
+            .sorted { ($0.time ?? .distantPast) < ($1.time ?? .distantPast) }
     }
 }
 
@@ -142,7 +155,12 @@ extension LocalStore {
             let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
             return StoreRecord(kind: parts[0], id: parts[1], json: nil, removed: state.removed[key])
         }
-        return records.filter { state.sent[$0.key] != $0.hash } + gone
+        return (records.filter { state.sent[$0.key] != $0.hash } + gone).map { record in
+            var record = record
+            record.base = state.versions?[record.key]
+            record.counted = record.json != nil && state.counted?[record.key] == record.hash
+            return record
+        }
     }
 
     /// Before these go out: the store may keep them though its answer is lost, so a later removal or
@@ -154,36 +172,152 @@ extension LocalStore {
     }
 
     /// The store confirmed these.
-    mutating func sent(_ records: [StoreRecord]) {
+    mutating func sent(_ records: [StoreRecord], versions: [String: Int] = [:]) {
         var state = synced ?? SyncState()
         for record in records {
             state.sent[record.key] = record.hash
             if record.json == nil { state.removed[record.key] = nil }
+            if let version = versions[record.key] { state.versions = (state.versions ?? [:]).merging([record.key: version]) { $1 } }
         }
         synced = state
     }
 
-    /// Merges a store's records into this diary. It is not a step that undo takes back.
-    mutating func restore(_ records: [StoreRecord], from store: String) throws {
+    /// Takes in what the store says changed, and returns the records it took. A record this phone changed
+    /// and has not sent stays, and goes out with the version it last saw, so that the store decides.
+    /// `forced` is the store's refusal of exactly that. It is not a step that undo takes back.
+    @discardableResult
+    mutating func take(_ records: [StoreRecord], forced: Bool = false) throws -> [StoreRecord] {
+        var state = synced ?? SyncState()
+        var versions = state.versions ?? [:]
+        var next = snapshot
+        let own = Dictionary(try snapshot.records().map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        // Before a phone changes Home, the store is sent none of its blocks. Once one has, the store's are all of them.
+        if next.homeSet != true, records.contains(where: { $0.kind == "blocks" }), !records.contains(where: { $0.key == homeKey }) {
+            next.editHome { _ in }
+            next.blocks = next.home
+            next.homeSet = true
+        }
+        var taken: [StoreRecord] = []
+        var order: [UUID]?
+        // What the store holds of the food memory, when the diary's is more than that.
+        var memory: String??
+        for record in records where record.kind != "health" {
+            let key = record.key
+            if !forced, let seen = versions[key], seen > 0, record.version <= seen { continue }
+            if key == memoryKey {
+                // One record holds everything learned about food, so the two are merged food by food.
+                guard let json = record.json else { continue }
+                let theirs = try JSONDecoder().decode(FoodMemory.self, from: json)
+                var merged = next.foodMemory ?? theirs
+                merged.add(theirs)
+                next.foodMemory = merged
+                var alone = Snapshot()
+                alone.foodMemory = theirs
+                memory = .some(try alone.records().first?.hash)
+            } else {
+                let changedHere = own[key].map { state.sent[key] != $0.hash } ?? (state.sent[key] != nil)
+                if changedHere && !forced { continue }
+                if key == homeKey {
+                    order = try record.json.map { try JSONDecoder().decode(HomeOrder.self, from: $0).order }
+                    next.homeSet = true
+                } else {
+                    try next.apply(record)
+                }
+            }
+            versions[key] = record.version
+            taken.append(record)
+        }
+        // The store lists records in the order they first arrived, not the order the person gave the blocks.
+        if let order {
+            let place = Dictionary(order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+            next.blocks.sort { place[$0.id, default: order.count] < place[$1.id, default: order.count] }
+        }
+        // Marked as sent in this phone's own encoding, so that nothing goes straight back.
+        let now = Dictionary(try next.records().map { ($0.key, $0.hash) }, uniquingKeysWith: { first, _ in first })
+        for record in taken {
+            state.sent[record.key] = now[record.key] ?? nil
+            state.removed[record.key] = nil
+        }
+        if let memory { state.sent[memoryKey] = memory }
+        state.versions = versions
+        replace(snapshot: next, synced: state)
+        return taken
+    }
+
+    /// Merges the whole of a store into this diary, after connecting.
+    @discardableResult
+    mutating func restore(_ records: [StoreRecord], from store: String) throws -> [StoreRecord] {
         var state = synced ?? SyncState()
         // What was sent to another store says nothing about this one.
         if state.store != store { state = SyncState() }
-        let had = snapshot.recordKeys
-        var next = snapshot
-        try next.restore(records, removedHere: Set(state.sent.keys))
-        let have = Set(records.map(\.key))
+        synced = state
+        let taken = try take(records)
+        state = synced ?? state
+        let have = Set(records.map(\.key)), new = Set(taken.map(\.key))
         // The store may have lost records or hold older ones, so only what it returned stays marked,
         // and what this phone already had is sent again.
-        state.sent = state.sent.filter { have.contains($0.key) }.mapValues { _ in "" }
+        state.sent = state.sent.filter { have.contains($0.key) }
+        for key in state.sent.keys where !new.contains(key) { state.sent[key] = "" }
         state.removed = state.removed.filter { have.contains($0.key) }
-        // Marked as sent in this phone's own encoding, so that nothing goes straight back.
-        for record in try next.records() where have.contains(record.key) && !had.contains(record.key) {
-            state.sent[record.key] = record.hash
-        }
         state.store = store
         state.read = true
+        synced = state
+        return taken
+    }
+
+    /// Fills in the numbers of foods an agent only named, from this phone's table.
+    mutating func count(_ taken: [StoreRecord], item: (Food) -> MealItem, by person: UUID) throws {
+        var next = snapshot
+        var filled: Set<String> = []
+        for record in taken where record.kind == "entries" {
+            guard let index = next.entries.firstIndex(where: { $0.id.uuidString == record.id.uppercased() }),
+                  var meal = next.entries[index].meal, var version = meal.last, version.makerID != person else { continue }
+            var found = false
+            for row in version.plate.items.indices where version.plate.items[row].food == nil {
+                let named = version.plate.items[row]
+                guard let food = item(Food(name: named.name, grams: named.grams)).food else { continue }
+                version.plate.items[row].food = food
+                found = true
+            }
+            guard found else { continue }
+            meal[meal.count - 1] = version
+            next.entries[index].meal = meal
+            next.entries[index].values = version.plate.values
+            filled.insert(record.key)
+        }
+        guard !filled.isEmpty else { return }
+        var state = synced ?? SyncState()
+        var counted = state.counted ?? [:]
+        for record in try next.records() where filled.contains(record.key) { counted[record.key] = record.hash }
+        state.counted = counted
         replace(snapshot: next, synced: state)
     }
+}
+
+/// The agents the store lets in, and what they did in the last 30 days.
+struct Agents: Decodable, Equatable {
+    struct Agent: Decodable, Equatable, Identifiable {
+        var id: Int
+        var name: String
+        var rights: [String]
+        var wakes: Bool
+    }
+    struct Deed: Decodable, Equatable, Identifiable {
+        var change: Int
+        var agent: String
+        var what: String
+        var at: Double
+        var undoable: Bool
+        var undone: Bool
+        var id: Int { change }
+    }
+    var agents: [Agent] = []
+    var did: [Deed] = []
+}
+
+struct NewAgent: Decodable, Equatable {
+    var key: String
+    var wake_secret: String?
 }
 
 /// The store's HTTP interface.
@@ -198,31 +332,75 @@ struct StoreClient {
         return StoreLink(address: link.address, key: answer.key, store: answer.store)
     }
 
-    func records(_ link: StoreLink) async throws -> [StoreRecord] {
-        let data = try await request(link.address, "v1/records", key: link.key, body: nil)
+    /// Everything, or with `since` what changed after that mark. A removal has no `json`.
+    func records(_ link: StoreLink, since: Int = -1) async throws -> (mark: Int, records: [StoreRecord]) {
+        let data = try await request(link.address, "v1/records", key: link.key, query: [URLQueryItem(name: "since", value: String(since))])
         guard let answer = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = answer["records"] as? [[String: Any]] else { throw StoreError.refused(200) }
-        return try list.map {
-            guard let kind = $0["kind"] as? String, let id = $0["id"] as? String, let object = $0["data"] as? [String: Any]
-            else { throw StoreError.refused(200) }
-            return StoreRecord(kind: kind, id: id, json: try JSONSerialization.data(withJSONObject: object))
-        }
+        let removed = answer["removed"] as? [[String: Any]] ?? []
+        let records = try list.map { try record($0, removed: false) } + removed.map { try record($0, removed: true) }
+        return (answer["mark"] as? Int ?? 0, records)
     }
 
-    func write(_ records: [StoreRecord], to link: StoreLink) async throws {
+    /// The versions the store gave, and its own copy of each record it did not let this phone replace.
+    @discardableResult
+    func write(_ records: [StoreRecord], to link: StoreLink) async throws -> (versions: [String: Int], kept: [StoreRecord]) {
         let list = try records.map { record -> [String: Any] in
             var item: [String: Any] = ["kind": record.kind, "id": record.id,
                                        "data": try record.json.map { try JSONSerialization.jsonObject(with: $0) } ?? NSNull()]
             if let removed = record.removed { item["removed"] = removed.timeIntervalSince1970 }
+            if let base = record.base { item["base"] = base }
+            if record.counted { item["counted"] = true }
             return item
         }
-        _ = try await request(link.address, "v1/records", key: link.key,
-                              body: JSONSerialization.data(withJSONObject: ["records": list]))
+        let data = try await request(link.address, "v1/records", key: link.key,
+                                     body: JSONSerialization.data(withJSONObject: ["records": list]))
+        guard let answer = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw StoreError.refused(200) }
+        let kept = try (answer["kept"] as? [[String: Any]] ?? []).map { try record($0, removed: !($0["data"] is [String: Any])) }
+        return (answer["versions"] as? [String: Int] ?? [:], kept)
     }
 
-    private func request(_ address: URL, _ path: String, key: String?, body: Data?) async throws -> Data {
-        var request = URLRequest(url: address.appending(path: path))
+    private func record(_ item: [String: Any], removed: Bool) throws -> StoreRecord {
+        guard let kind = item["kind"] as? String, let id = item["id"] as? String else { throw StoreError.refused(200) }
+        var json: Data?
+        if !removed {
+            guard let object = item["data"] as? [String: Any] else { throw StoreError.refused(200) }
+            json = try JSONSerialization.data(withJSONObject: object)
+        }
+        return StoreRecord(kind: kind, id: id, json: json, version: item["version"] as? Int ?? 0)
+    }
+
+    func agents(_ link: StoreLink) async throws -> Agents {
+        try JSONDecoder().decode(Agents.self, from: await request(link.address, "v1/agents", key: link.key))
+    }
+
+    /// The key and wake secret, which the store shows only here.
+    func addAgent(name: String, wake: String, to link: StoreLink) async throws -> NewAgent {
+        let body = try JSONSerialization.data(withJSONObject: ["name": name, "wake": wake.isEmpty ? NSNull() : wake as Any])
+        return try JSONDecoder().decode(NewAgent.self, from: await request(link.address, "v1/agents", key: link.key, body: body))
+    }
+
+    func setRights(_ rights: [String], agent: Int, at link: StoreLink) async throws {
+        _ = try await request(link.address, "v1/agents/\(agent)", key: link.key,
+                              body: JSONSerialization.data(withJSONObject: ["rights": rights]))
+    }
+
+    func switchOff(agent: Int, at link: StoreLink) async throws {
+        _ = try await request(link.address, "v1/agents/\(agent)", key: link.key, method: "DELETE")
+    }
+
+    func undo(change: Int, at link: StoreLink) async throws {
+        _ = try await request(link.address, "v1/changes/\(change)/undo", key: link.key, method: "POST")
+    }
+
+    private func request(_ address: URL, _ path: String, key: String?, body: Data? = nil, query: [URLQueryItem] = [],
+                         method: String? = nil) async throws -> Data {
+        let url = address.appending(path: path)
+        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
         request.timeoutInterval = 30
+        // Days begin and end for agents where the person is.
+        request.setValue(TimeZone.current.identifier, forHTTPHeaderField: "X-Time-Zone")
+        if let method { request.httpMethod = method }
         if let key { request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
         if let body {
             request.httpMethod = "POST"

@@ -26,6 +26,10 @@ struct Event: Codable, Equatable, Identifiable {
     var entryID: UUID
     var makerID: UUID
     var changeID: UUID
+    /// An agent's comment on the meal, and the name of its key.
+    var words: String? = nil
+    var time: Date? = nil
+    var by: String? = nil
 }
 
 struct Block: Codable, Equatable, Identifiable {
@@ -44,6 +48,19 @@ struct Card: Codable, Equatable, Identifiable {
     var result: String?
     var answer: String?
     var undoChangeID: UUID?
+    /// The rest is set on a card an agent put up; `by` is the name of its key.
+    var makerID: UUID? = nil
+    var by: String? = nil
+    var time: Date? = nil
+    var choices: [String]? = nil
+    var entryID: UUID? = nil
+    var block: OfferedBlock? = nil
+}
+
+struct OfferedBlock: Codable, Equatable {
+    var number: String
+    var face: String
+    var size: Int
 }
 
 struct Goal: Codable, Equatable, Identifiable {

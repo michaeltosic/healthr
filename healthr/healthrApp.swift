@@ -112,6 +112,7 @@ struct HomeFrame: View {
                 }
                 #endif
                 let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("-open-meal"), let entry = meals.store?.snapshot.entries.last { show(.logged(entry.id)) }
                 if let index = arguments.firstIndex(of: "-demo-words"), arguments.indices.contains(index + 1) {
                     words = arguments[index + 1]
                     send()
@@ -264,7 +265,7 @@ struct HomeFrame: View {
 
     private var dock: some View {
         VStack(spacing: 0) {
-            if flow.stack.isEmpty { ReminderCard(meals: meals, accent: accent) }
+            if flow.stack.isEmpty { ReminderCard(meals: meals, accent: accent) { AgentCard(meals: meals, accent: accent) } }
             field
         }.background(background)
     }
@@ -402,6 +403,10 @@ struct HomeFrame: View {
                     cardBody(card)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.bottom)
             }
+            #if targetEnvironment(simulator)
+            // For pictures of the foot of a card, which checks without touch cannot scroll to.
+            .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-card-bottom") ? .bottom : .top)
+            #endif
             // A new answer on the goal card shows from the top; a stepper press must not scroll.
             .id(card == .goal ? goalAnswers : 0)
             Divider()
@@ -456,8 +461,9 @@ struct HomeFrame: View {
             Button("Apple Health") { open(.health) }
             Button("Your store") { open(.store) }
             Button("Chats") { open(.chats) }
-            Text("Model, rights, routines and skills")
+            Text("Model, routines and skills")
             Button("Credits and privacy") { open(.about) }
+            AgentsSection(meals: meals)
         case .about:
             AboutCard()
         case .hermes:
@@ -471,7 +477,7 @@ struct HomeFrame: View {
             DiaryTransfer(meals: meals)
         case .goal:
             GoalCard(goal: meals.store?.snapshot.goal(on: Date()), eaten: eatenToday, draft: $goalDraft,
-                     insight: meals.store?.snapshot.cards.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
+                     insight: meals.store?.snapshot.cards.filter { $0.by == nil }.compactMap(\.result).last, undo: undoGoal, logAsFood: logAsFood)
         }
     }
 
