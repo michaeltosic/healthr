@@ -151,27 +151,33 @@ final class ProfileTests: XCTestCase {
     }
 
     func testAChatOtherPeopleWriteInIsNotShown() async throws {
-        let host = SharedThread()
-        let meals = Meals(support: folder(), saved: { (URL(string: "made-up://host")!, "made-up") },
-                          savedStore: { nil }, reach: { reader in
-                              var reader = reader
-                              reader.send = { try await host.send($0) }
-                              return reader
-                          })
-        pick(meals, telegram: "1001")
-        await meals.profile.loadChats()
-        await meals.profile.open(try chat("thread", meals))
-        XCTAssertEqual(meals.profile.lines, [])
-        XCTAssertEqual(meals.profile.note, "Other people write in this chat, so it is not shown.")
-        XCTAssertFalse(meals.profile.canReply)
+        // Hermes 1.0.8's own labels: in a shared chat, and in its Telegram mode that follows a whole group.
+        for later in [#"[Alex] my own numbers"#, #"[Alex|2002]\nmy own numbers"#] {
+            let host = SharedThread(later: later)
+            let meals = Meals(support: folder(), saved: { (URL(string: "made-up://host")!, "made-up") },
+                              savedStore: { nil }, reach: { reader in
+                                  var reader = reader
+                                  reader.send = { try await host.send($0) }
+                                  return reader
+                              })
+            pick(meals, telegram: "1001")
+            await meals.profile.loadChats()
+            await meals.profile.open(try chat("thread", meals))
+            XCTAssertEqual(meals.profile.lines, [], later)
+            XCTAssertEqual(meals.profile.note, "Other people write in this chat, so it is not shown.", later)
+            XCTAssertFalse(meals.profile.canReply, later)
+        }
     }
 
     /// A thread whose first message carries no name, and a later one does.
     private actor SharedThread {
+        let later: String
+        init(later: String) { self.later = later }
+
         func send(_ request: URLRequest) throws -> (Data, URLResponse) {
             let body = request.url!.path == "/api/sessions"
                 ? #"{"data":[{"id":"thread","source":"telegram","user_id":"1001","preview":"hello"}]}"#
-                : #"{"data":[{"role":"user","content":"hello"},{"role":"user","content":"[Alex] my own numbers"}]}"#
+                : #"{"data":[{"role":"user","content":"hello"},{"role":"user","content":"\#(later)"}]}"#
             return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
     }
