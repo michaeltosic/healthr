@@ -131,7 +131,7 @@ class Day(unittest.TestCase):
         card = self.card(done["id"])
         self.assertEqual((card["by"], card["choices"], card["goal"]["protein"]),
                          ("Robin", ["Set goal", "Not now"], 140))
-        self.assertIn("Now: 1,900 kcal, 110 g protein", card["detail"])
+        self.assertIn("Now: 1,900\u00a0kcal, 110\u00a0g protein", card["detail"])
         self.assertEqual(self.ok(self.agent("Sam"), "today")["goal"]["protein"], 110)
 
     def test_a_goal_whose_macros_miss_its_energy_is_refused_with_the_sum(self):

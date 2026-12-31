@@ -616,10 +616,15 @@ class Door:
         current = self._goal(goals, now.date(), now.tzinfo)
         if split == current:
             raise Refused("That is the goal already, so there is nothing to confirm.")
-        detail = (f"{args.kcal:,} kcal a day\n{args.protein} g protein, {args.carbs} g carbs, {args.fat} g fat")
+        def amounts(of):
+            # A number and its unit stay on one line of the card.
+            return (f"{of['kcal']:,}\u00a0kcal", f"{of['protein']}\u00a0g protein, {of['carbs']}\u00a0g carbs, "
+                    f"{of['fat']}\u00a0g fat")
+
+        energy, grams = amounts(split)
+        detail = f"{energy} a day\n{grams}"
         if current:
-            detail += (f"\nNow: {current['kcal']:,} kcal, {current['protein']} g protein, {current['carbs']} g carbs, "
-                       f"{current['fat']} g fat")
+            detail += "\nNow: " + ", ".join(amounts(current))
         if args.reason:
             detail += f"\n{args.reason}"
         done = self._slot(key, "goal", question="Set this goal?", choices=["Set goal", "Not now"], detail=detail,
@@ -845,7 +850,7 @@ def describe(kind, before, after, zone):
         return f"{'Took back a comment' if after is None else 'Commented'}: {data.get('words')}"
     if kind == "cards" and data.get("slot"):
         what = {"goal": "Proposed a goal", "advice": "Wrote advice", "insight": "Wrote an insight"}[data["slot"]]
-        text = data.get("result") or ", ".join(data.get("detail", "").split("\n")[:2])
+        text = data.get("result") or ", ".join(data.get("detail", "").split("\n")[:2]).replace("\u00a0", " ")
         if after is None:
             return f"Took back: {what}: {text}"
         return f"{what}: {text}" + (f" (answered {data['answer']})" if data.get("answer") else "")

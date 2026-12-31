@@ -181,6 +181,8 @@ struct GoalCard: View {
                     BlockView(block: Block(id: insight.id, number: offered.number, face: offered.face, size: offered.size,
                                            parts: [], homePosition: nil, widget: false),
                               metric: metric, figures: figures)
+                        // The block has the card's own color, so an outline says where it starts.
+                        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.primary.opacity(0.12)))
                 }.buttonStyle(.plain)
             }
         }
