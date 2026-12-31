@@ -34,35 +34,59 @@ final class AdviceTests: XCTestCase {
                        Macros(kcal: 0, protein: 35, carbs: 70, fat: 0))
     }
 
+    /// advice_cases.json, which the store's tests read too, so that an agent is told what the iPhone shows.
+    private struct Cases: Decodable {
+        struct Item: Decodable { var name: String; var grams: Int }
+        struct PlateCase: Decodable {
+            var name: String, items: [Item], eaten: [String: Double], meals: Int, line: String, suggestions: [String]
+        }
+        struct MealTimes: Decodable {
+            struct Eaten: Decodable { var day: Int; var time: String }
+            struct Next: Decodable { var meal: String; var day: Int; var time: String }
+            var name: String, eaten: [Eaten], now: String, usual: [String], toCome: Int, next: Next
+        }
+        var goal: [String: Double], plates: [PlateCase], mealTimes: [MealTimes]
+
+        static func load() throws -> Cases {
+            let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("advice_cases.json")
+            return try JSONDecoder().decode(Cases.self, from: Data(contentsOf: file))
+        }
+    }
+
     // The task: a fixed list of plates, goals and days gives the expected suggestions.
     func testFixedPlatesGoalsAndDaysGiveTheirSuggestions() throws {
-        let chiliAndChips = [("chili con carne", 300), ("tortilla chips", 25)]
+        let cases = try Cases.load()
+        XCTAssertEqual(Macros(values: cases.goal), goal)
         // Worked out from the table's rows: for one, 300 g of this chili and 25 g of chips are 655 kcal and
         // 35 g of fat, and half the chili makes that 387 kcal and 20 g.
-        let cases: [(name: String, plate: Plate, eaten: Macros, meals: Int, line: String, suggestions: [String])] = [
-            ("the preview's lunch", try plate(chiliAndChips), breakfast, 3,
-             "Before you eat: 35 g of fat here. About 16 g keeps you on your goal.",
-             ["Take half the chili con carne: 15 g less fat, 268 kcal less",
-              "Swap the tortilla chips for kidney beans: 4 g less fat, 15 kcal less"]),
-            ("a small breakfast", try plate([("oats", 80), ("raspberries", 50)]), Macros(), 3,
-             "Before you eat: 12 g of protein here. About 37 g keeps you on your goal.",
-             ["Add chicken breast, 120 g: 37 g more protein, 164 kcal more"]),
-            ("a fatty dinner late in the day", try plate([("pasta", 250), ("pesto", 40)]),
-             Macros(kcal: 1200, protein: 80, carbs: 130, fat: 35), 1,
-             "Before you eat: 17 g of protein here. About 30 g keeps you on your goal.",
-             ["Add skyr, 150 g: 16 g more protein, 96 kcal more",
-              "Swap the pesto for tomatoes: 23 g less fat, 199 kcal less",
-              "Take half the pesto: 12 g less fat, 109 kcal less"]),
-            ("fat already used up", try plate([("chicken breast", 150), ("mayonnaise", 30)]),
-             Macros(kcal: 1300, protein: 70, carbs: 150, fat: 60), 1,
-             "Before you eat: 26 g of fat here, and today’s fat is used up.",
-             ["Leave out the mayonnaise: 24 g less fat, 225 kcal less",
-              "Swap the mayonnaise for yogurt: 23 g less fat, 205 kcal less"]),
-        ]
-        for item in cases {
-            let advice = try advice(item.plate, eaten: item.eaten, meals: item.meals)
+        for item in cases.plates {
+            let advice = try advice(try plate(item.items.map { ($0.name, $0.grams) }),
+                                    eaten: Macros(values: item.eaten), meals: item.meals)
             XCTAssertEqual(advice?.line, item.line, item.name)
             XCTAssertEqual(lines(advice), item.suggestions, item.name)
+        }
+    }
+
+    // The store's next meal is the meal of the app's next reminder, at the same time.
+    func testTheSharedDaysGiveTheirMealTimes() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let today = Date(timeIntervalSince1970: 1_800_230_400)
+        func minutes(_ clock: String) -> Int { clock.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) } }
+        func at(_ day: Int, _ clock: String) -> Date {
+            today.addingTimeInterval(TimeInterval(day * 86_400 + minutes(clock) * 60))
+        }
+        for item in try Cases.load().mealTimes {
+            let diary = Snapshot(entries: item.eaten.map {
+                Entry(id: UUID(), areaID: UUID(), time: at($0.day, $0.time), kind: "meal", values: [:], words: "Meal",
+                      photos: [], makerID: UUID(), earlierVersionID: nil)
+            }, goals: [Goal(id: UUID(), areaID: UUID(), values: goal.values, makerID: UUID(), from: at(-20, "12:00"))])
+            let now = at(0, item.now)
+            XCTAssertEqual(diary.usualMealTimes(now: now, calendar: calendar), item.usual.map(minutes), item.name)
+            XCTAssertEqual(diary.mealsToCome(at: now, calendar: calendar), item.toCome, item.name)
+            let next = diary.reminders(now: now, notNow: [], calendar: calendar).first
+            XCTAssertEqual(next?.meal, item.next.meal, item.name)
+            XCTAssertEqual(next?.mealTime, at(item.next.day, item.next.time), item.name)
         }
     }
 

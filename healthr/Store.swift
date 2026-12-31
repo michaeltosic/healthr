@@ -61,6 +61,12 @@ struct Card: Codable, Equatable, Identifiable {
     var detail: String? = nil
     /// That change as the store compares it, sent back untouched with the answer.
     var change: String? = nil
+    /// "goal", "advice" or "insight" on a card for that place, of which each agent has at most one.
+    var slot: String? = nil
+    /// The goal an agent proposes. It counts once the person presses Set goal.
+    var goal: [String: Double]? = nil
+    /// The meal that advice is for.
+    var mealTime: Date? = nil
 }
 
 struct OfferedBlock: Codable, Equatable {
@@ -75,6 +81,8 @@ struct Goal: Codable, Equatable, Identifiable {
     var values: [String: Double]
     var makerID: UUID
     var from: Date
+    /// The name of the agent's key, when the person confirmed an agent's proposal.
+    var by: String? = nil
 }
 
 struct Agent: Codable, Equatable, Identifiable {

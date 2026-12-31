@@ -455,6 +455,11 @@ struct MealCard: View {
     @ViewBuilder private func advice(_ plate: Plate) -> some View {
         let advice = session.advice
         let done = session.history.done(plate)
+        // An agent's advice is for the meal about to be eaten, so only a draft read before eating shows it.
+        if session.reading?.isBeforeEating(now: Date()) == true,
+           let agent = meals.store?.snapshot.advice(at: Date()) {
+            AgentAdvice(card: agent)
+        }
         if advice != nil || done != nil {
             if let advice { Text(advice.line) }
             if let done {

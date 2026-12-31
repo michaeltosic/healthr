@@ -35,7 +35,7 @@ DAY = 24 * 60 * 60
 KEEP = 30 * DAY  # how long a removal or a change can be undone, and how long its data lives
 CODE_LIFE = 15 * 60
 MAX_BODY = 8 * 1024 * 1024
-RIGHTS = ("read", "comment", "correct", "add_blocks", "health")
+RIGHTS = ("read", "comment", "correct", "add_blocks", "health", "goals", "advice", "insights")
 # Makers that are agents; the app and the tools write the same form.
 AGENT_ID = "A9E00000-0000-4000-8000-"
 # No right gives photos: the store holds none.
@@ -330,6 +330,8 @@ class Store:
         if _same(data, before):
             return None
         if row is None:
+            # A card an agent writes again under its own id, after its removal was swept, is not gone any more.
+            db.execute("DELETE FROM gone WHERE kind=? AND id=?", (kind, rid))
             record = db.execute("INSERT INTO records(kind, id, data) VALUES(?, ?, ?)", (kind, rid, data)).lastrowid
         else:
             record = row[0]
@@ -425,7 +427,7 @@ class NewAgent(BaseModel):
 
 
 class Switch(BaseModel):
-    right: Literal["connected", "read", "comment", "correct", "add_blocks", "health"]
+    right: Literal["connected", "read", "comment", "correct", "add_blocks", "health", "goals", "advice", "insights"]
     on: bool
 
 

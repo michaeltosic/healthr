@@ -54,7 +54,7 @@ class Agents(unittest.TestCase):
         answer = self.client.post("/v1/agents", json={"name": name, "wake": wake}, headers=self.phone).json()
         headers = {"Authorization": "Bearer " + answer["key"]}
         if rights is not None:
-            for right in ("read", "comment", "correct", "add_blocks", "health"):
+            for right in ("read", "comment", "correct", "add_blocks", "health", "goals", "advice", "insights"):
                 self.switch(name, right, right in rights)
         return headers
 
@@ -449,7 +449,7 @@ class Agents(unittest.TestCase):
         hello = self.mcp(robin, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                               "clientInfo": {"name": "made-up", "version": "1"}}).json()["result"]
         self.assertIn("healthr://guide", hello["instructions"])
-        [resource] = self.mcp(robin, "resources/list").json()["result"]["resources"]
+        resource = self.mcp(robin, "resources/list").json()["result"]["resources"][0]
         guide = self.mcp(robin, "resources/read", {"uri": resource["uri"]}).json()["result"]["contents"][0]["text"]
         listed = [t["name"] for t in self.mcp(robin, "tools/list").json()["result"]["tools"]]
         for name in listed:

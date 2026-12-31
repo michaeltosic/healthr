@@ -116,7 +116,9 @@ struct GoalCard: View {
     /// Where a proposal comes from, when a host was asked.
     var note: String?
     @Binding var draft: GoalDraft
-    let insight: String?
+    let insight: Card?
+    let figures: Figures
+    let showNumber: (Metric, String, String?) -> Void
     let undo: () -> Void
     let logAsFood: (String) -> Void
     @AppStorage(Reminders.switchKey) private var remind = false
@@ -138,7 +140,7 @@ struct GoalCard: View {
                 Button("Undo this goal", action: undo).frame(minHeight: 44)
             }
             numbers(current, against: nil)
-            Text("Set by you on \(goal.from.formatted(date: .abbreviated, time: .omitted))")
+            Text("\(goal.by.map { "Proposed by \($0), set" } ?? "Set") by you on \(goal.from.formatted(date: .abbreviated, time: .omitted))")
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(Macro.allCases, id: \.self) { part in
                 HStack {
@@ -170,10 +172,17 @@ struct GoalCard: View {
         Divider()
         Toggle("Remind me before meals", isOn: $remind)
         Text("\(Reminder.leadMinutes) minutes before your usual meal times.").font(.caption).foregroundStyle(.secondary)
-        if let insight {
+        if let insight, let sentence = insight.result {
             Divider()
-            Text("Newest insight").font(.caption).foregroundStyle(.secondary)
-            Text(insight)
+            Text(insight.by.map { "Newest insight · \($0)" } ?? "Newest insight").font(.caption).foregroundStyle(.secondary)
+            Text(sentence)
+            if let offered = insight.block, let metric = Metric(rawValue: offered.number) {
+                Button { showNumber(metric, offered.face, insight.by) } label: {
+                    BlockView(block: Block(id: insight.id, number: offered.number, face: offered.face, size: offered.size,
+                                           parts: [], homePosition: nil, widget: false),
+                              metric: metric, figures: figures)
+                }.buttonStyle(.plain)
+            }
         }
     }
 

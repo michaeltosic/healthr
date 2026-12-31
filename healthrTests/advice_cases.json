@@ -1,0 +1,408 @@
+{
+ "about": "Plates, goals and days with the advice and meal times they give. The app's tests (AdviceTests.swift) and the store's (test_day.py) read this file, so that an agent is told what the iPhone shows. Meals are invented.",
+ "goal": {
+  "kcal": 1900,
+  "protein": 110,
+  "carbs": 240,
+  "fat": 55
+ },
+ "plates": [
+  {
+   "name": "the preview's lunch",
+   "items": [
+    {
+     "name": "chili con carne",
+     "grams": 300
+    },
+    {
+     "name": "tortilla chips",
+     "grams": 25
+    }
+   ],
+   "eaten": {
+    "kcal": 373,
+    "protein": 17,
+    "carbs": 54,
+    "fat": 8
+   },
+   "meals": 3,
+   "line": "Before you eat: 35 g of fat here. About 16 g keeps you on your goal.",
+   "suggestions": [
+    "Take half the chili con carne: 15 g less fat, 268 kcal less",
+    "Swap the tortilla chips for kidney beans: 4 g less fat, 15 kcal less"
+   ]
+  },
+  {
+   "name": "a small breakfast",
+   "items": [
+    {
+     "name": "oats",
+     "grams": 80
+    },
+    {
+     "name": "raspberries",
+     "grams": 50
+    }
+   ],
+   "eaten": {
+    "kcal": 0,
+    "protein": 0,
+    "carbs": 0,
+    "fat": 0
+   },
+   "meals": 3,
+   "line": "Before you eat: 12 g of protein here. About 37 g keeps you on your goal.",
+   "suggestions": [
+    "Add chicken breast, 120 g: 37 g more protein, 164 kcal more"
+   ]
+  },
+  {
+   "name": "a fatty dinner late in the day",
+   "items": [
+    {
+     "name": "pasta",
+     "grams": 250
+    },
+    {
+     "name": "pesto",
+     "grams": 40
+    }
+   ],
+   "eaten": {
+    "kcal": 1200,
+    "protein": 80,
+    "carbs": 130,
+    "fat": 35
+   },
+   "meals": 1,
+   "line": "Before you eat: 17 g of protein here. About 30 g keeps you on your goal.",
+   "suggestions": [
+    "Add skyr, 150 g: 16 g more protein, 96 kcal more",
+    "Swap the pesto for tomatoes: 23 g less fat, 199 kcal less",
+    "Take half the pesto: 12 g less fat, 109 kcal less"
+   ]
+  },
+  {
+   "name": "fat already used up",
+   "items": [
+    {
+     "name": "chicken breast",
+     "grams": 150
+    },
+    {
+     "name": "mayonnaise",
+     "grams": 30
+    }
+   ],
+   "eaten": {
+    "kcal": 1300,
+    "protein": 70,
+    "carbs": 150,
+    "fat": 60
+   },
+   "meals": 1,
+   "line": "Before you eat: 26 g of fat here, and today’s fat is used up.",
+   "suggestions": [
+    "Leave out the mayonnaise: 24 g less fat, 225 kcal less",
+    "Swap the mayonnaise for yogurt: 23 g less fat, 205 kcal less"
+   ]
+  }
+ ],
+ "mealTimes": [
+  {
+   "name": "too little history at noon",
+   "eaten": [
+    {
+     "day": -1,
+     "time": "10:00"
+    }
+   ],
+   "now": "12:00",
+   "usual": [
+    "08:00",
+    "12:30",
+    "16:00",
+    "19:00"
+   ],
+   "toCome": 3,
+   "next": {
+    "meal": "lunch",
+    "day": 0,
+    "time": "12:30"
+   }
+  },
+  {
+   "name": "too little history at seven",
+   "eaten": [
+    {
+     "day": -1,
+     "time": "10:00"
+    }
+   ],
+   "now": "07:00",
+   "usual": [
+    "08:00",
+    "12:30",
+    "16:00",
+    "19:00"
+   ],
+   "toCome": 4,
+   "next": {
+    "meal": "breakfast",
+    "day": 0,
+    "time": "08:00"
+   }
+  },
+  {
+   "name": "too little history in the evening",
+   "eaten": [
+    {
+     "day": -1,
+     "time": "10:00"
+    }
+   ],
+   "now": "18:30",
+   "usual": [
+    "08:00",
+    "12:30",
+    "16:00",
+    "19:00"
+   ],
+   "toCome": 1,
+   "next": {
+    "meal": "dinner",
+    "day": 0,
+    "time": "19:00"
+   }
+  },
+  {
+   "name": "a late eater in the morning",
+   "eaten": [
+    {
+     "day": -1,
+     "time": "10:00"
+    },
+    {
+     "day": -1,
+     "time": "14:00"
+    },
+    {
+     "day": -1,
+     "time": "21:00"
+    },
+    {
+     "day": -2,
+     "time": "10:00"
+    },
+    {
+     "day": -2,
+     "time": "14:00"
+    },
+    {
+     "day": -2,
+     "time": "21:00"
+    },
+    {
+     "day": -3,
+     "time": "10:00"
+    },
+    {
+     "day": -3,
+     "time": "14:00"
+    },
+    {
+     "day": -3,
+     "time": "21:00"
+    },
+    {
+     "day": -4,
+     "time": "10:00"
+    },
+    {
+     "day": -4,
+     "time": "14:00"
+    },
+    {
+     "day": -4,
+     "time": "21:00"
+    },
+    {
+     "day": -2,
+     "time": "17:00"
+    }
+   ],
+   "now": "10:15",
+   "usual": [
+    "10:00",
+    "14:00",
+    "21:00"
+   ],
+   "toCome": 3,
+   "next": {
+    "meal": "breakfast",
+    "day": 0,
+    "time": "10:00"
+   }
+  },
+  {
+   "name": "a late eater in the afternoon",
+   "eaten": [
+    {
+     "day": -1,
+     "time": "10:00"
+    },
+    {
+     "day": -1,
+     "time": "14:00"
+    },
+    {
+     "day": -1,
+     "time": "21:00"
+    },
+    {
+     "day": -2,
+     "time": "10:00"
+    },
+    {
+     "day": -2,
+     "time": "14:00"
+    },
+    {
+     "day": -2,
+     "time": "21:00"
+    },
+    {
+     "day": -3,
+     "time": "10:00"
+    },
+    {
+     "day": -3,
+     "time": "14:00"
+    },
+    {
+     "day": -3,
+     "time": "21:00"
+    },
+    {
+     "day": -4,
+     "time": "10:00"
+    },
+    {
+     "day": -4,
+     "time": "14:00"
+    },
+    {
+     "day": -4,
+     "time": "21:00"
+    },
+    {
+     "day": -2,
+     "time": "17:00"
+    }
+   ],
+   "now": "17:00",
+   "usual": [
+    "10:00",
+    "14:00",
+    "21:00"
+   ],
+   "toCome": 2,
+   "next": {
+    "meal": "dinner",
+    "day": 0,
+    "time": "21:00"
+   }
+  },
+  {
+   "name": "breakfast logged",
+   "eaten": [
+    {
+     "day": 0,
+     "time": "08:00"
+    }
+   ],
+   "now": "09:00",
+   "usual": [
+    "08:00",
+    "12:30",
+    "16:00",
+    "19:00"
+   ],
+   "toCome": 4,
+   "next": {
+    "meal": "lunch",
+    "day": 0,
+    "time": "12:30"
+   }
+  },
+  {
+   "name": "an early lunch logged",
+   "eaten": [
+    {
+     "day": 0,
+     "time": "08:00"
+    },
+    {
+     "day": 0,
+     "time": "11:50"
+    }
+   ],
+   "now": "12:00",
+   "usual": [
+    "08:00",
+    "12:30",
+    "16:00",
+    "19:00"
+   ],
+   "toCome": 3,
+   "next": {
+    "meal": "snack",
+    "day": 0,
+    "time": "16:00"
+   }
+  },
+  {
+   "name": "a very early lunch logged",
+   "eaten": [
+    {
+     "day": 0,
+     "time": "08:00"
+    },
+    {
+     "day": 0,
+     "time": "10:30"
+    }
+   ],
+   "now": "12:00",
+   "usual": [
+    "08:00",
+    "12:30",
+    "16:00",
+    "19:00"
+   ],
+   "toCome": 3,
+   "next": {
+    "meal": "snack",
+    "day": 0,
+    "time": "16:00"
+   }
+  },
+  {
+   "name": "after the last meal",
+   "eaten": [],
+   "now": "22:00",
+   "usual": [
+    "08:00",
+    "12:30",
+    "16:00",
+    "19:00"
+   ],
+   "toCome": 1,
+   "next": {
+    "meal": "breakfast",
+    "day": 1,
+    "time": "08:00"
+   }
+  }
+ ]
+}

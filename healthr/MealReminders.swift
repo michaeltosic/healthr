@@ -61,7 +61,8 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         for reminder in reminders where reminder.fire > now {
             let content = UNMutableNotificationContent()
             content.title = reminder.title(at: reminder.fire)
-            content.body = reminder.body
+            // iOS reads "%" in a notification's text as the start of a format, and an agent may write one.
+            content.body = reminder.body.replacingOccurrences(of: "%", with: "%%")
             content.sound = .default
             content.categoryIdentifier = Self.category
             let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.fire)

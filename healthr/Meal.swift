@@ -180,13 +180,10 @@ enum Said {
         return runs
     }
 
-    /// Words for the cut or shape, which do not change what the food is.
-    private static let parts: Set<String> = ["breast", "thigh", "fillet", "leg", "wing", "floret", "slice", "piece"]
-
     static func sameName(_ one: String, _ two: String) -> Bool {
         func words(_ name: String) -> [String] {
             var words = name.split(separator: " ").map { FoodTable.key(String($0)) }.filter { !$0.isEmpty }
-            while words.count > 1, parts.contains(words[words.count - 1]) { words.removeLast() }
+            while words.count > 1, FoodRules.shared.parts.contains(words[words.count - 1]) { words.removeLast() }
             return words
         }
         let a = words(one), b = words(two)

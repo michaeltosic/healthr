@@ -127,7 +127,23 @@ extension Snapshot {
 
     /// The oldest card an agent put up that still waits. Home shows one at a time.
     var agentCard: Card? {
-        cards.filter { $0.by != nil && $0.answer == nil }.min { ($0.time ?? .distantPast) < ($1.time ?? .distantPast) }
+        cards.filter { $0.by != nil && $0.answer == nil && $0.slot != "advice" && $0.slot != "insight" }
+            .min { ($0.time ?? .distantPast) < ($1.time ?? .distantPast) }
+    }
+
+    /// The newest advice for a meal still ahead. It is over 90 minutes after that meal's usual time, as a
+    /// reminder is, or once a meal is logged after it was written.
+    func advice(at now: Date) -> Card? {
+        cards.filter { card in
+            guard card.slot == "advice", let written = card.time, let meal = card.mealTime,
+                  now < meal.addingTimeInterval(90 * 60) else { return false }
+            return !entries.contains { $0.kind == "meal" && ($0.meal?.first?.time ?? $0.time) > written }
+        }.max { ($0.time ?? .distantPast) < ($1.time ?? .distantPast) }
+    }
+
+    /// The newest sentence an agent wrote about the person's days.
+    var agentInsight: Card? {
+        cards.filter { $0.slot == "insight" }.max { ($0.time ?? .distantPast) < ($1.time ?? .distantPast) }
     }
 
     mutating func answer(card id: UUID, _ answer: String) {
@@ -147,6 +163,19 @@ extension Snapshot {
 }
 
 extension LocalStore {
+    /// An answer to an agent's card, and the goal it proposed where the answer sets it, as one step for undo.
+    mutating func answer(card id: UUID, _ answer: String, area: UUID, maker: UUID, now: Date = Date(),
+                         calendar: Calendar = .current) {
+        update(at: now) { snapshot in
+            snapshot.answer(card: id, answer)
+            guard answer == "Set goal", let card = snapshot.cards.first(where: { $0.id == id }),
+                  let values = card.goal else { return }
+            // Noon, as for a goal the person sets.
+            let from = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: now) ?? now
+            snapshot.goals.append(Goal(id: UUID(), areaID: area, values: values, makerID: maker, from: from, by: card.by))
+        }
+    }
+
     /// The records the store does not have as they are now, oldest first, then the removals.
     func waiting() throws -> [StoreRecord] {
         let state = synced ?? SyncState()
