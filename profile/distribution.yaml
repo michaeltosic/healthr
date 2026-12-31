@@ -1,5 +1,5 @@
 name: healthr
 version: 1.0.0
-description: "A friendly host for the healthr food diary, with no terminal, file or browser tools"
+description: "A friendly host for the healthr food diary, with every tool switched off"
 hermes_requires: ">=1.0.6"
 license: MIT
