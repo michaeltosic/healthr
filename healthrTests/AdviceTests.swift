@@ -117,9 +117,13 @@ final class AdviceTests: XCTestCase {
         XCTAssertTrue(advice?.suggestions.contains { $0.title == "Add chicken breast, 200 g" } == true, "\(lines(advice))")
     }
 
-    // Nothing is advised about a plate no table knows.
-    func testAPlateWithNothingCountedGetsNoAdvice() throws {
-        XCTAssertNil(try advice(Plate(items: [MealItem(name: "zzyzx", grams: 100)]), meals: 2))
+    // The task "Say on a meal when foods are not counted": such a plate is asked about, not judged.
+    func testAPlateWithNothingCountedIsAskedAbout() throws {
+        let asked = try advice(Plate(items: [MealItem(name: "zzyzx", grams: 100)]), meals: 2)
+        XCTAssertEqual(asked?.line, "Before you eat: 1 food not counted. Say what it is or pick a match first, "
+                       + "then this plate can be judged.")
+        XCTAssertEqual(asked?.suggestions, [])
+        XCTAssertNil(try advice(Plate(), meals: 2))
     }
 
     // The task: one press changes the rows, and an undo puts them back and leaves the diary exact.

@@ -80,19 +80,25 @@ struct Advice: Equatable {
 
     /// Whether the meal card would say of this plate that it fits.
     static func fits(_ plate: Plate, target: Macros, goal: Macros) -> Bool {
-        gaps(plate, target, goal).values.reduce(0, +) < fitting
+        plate.uncounted.isEmpty && gaps(plate, target, goal).values.reduce(0, +) < fitting
     }
 
-    /// Nil when nothing on the plate is counted.
+    /// Nil when the plate is empty. A plate with foods left out is not judged: it asks for them.
     init?(plate: Plate, goal: Macros, eaten: Macros, meals: Int, memory: FoodMemory, food: (String) -> FoodFacts?) {
-        guard plate.items.contains(where: { $0.food != nil }) else { return nil }
+        guard !plate.items.isEmpty else { return nil }
+        suggestions = []
+        let missing = plate.uncounted.count
+        if missing > 0 {
+            line = "Before you eat: \(uncountedNote(missing)). Say what \(missing == 1 ? "it is" : "they are") "
+                + "or pick a match first, then this plate can be judged."
+            return
+        }
         let target = Self.target(goal: goal, eaten: eaten, meals: meals)
         let before = Self.gaps(plate, target, goal)
         let distance = before.values.reduce(0, +)
         let values = Macros(values: plate.values)
-        suggestions = []
         if distance < Self.fitting {
-            line = plate.items.allSatisfy { $0.food != nil } ? "This plate fits your goal." : "What is counted here fits your goal."
+            line = "This plate fits your goal."
             return
         }
         // Ties go to the earlier macro, so that the same plate always reads the same.

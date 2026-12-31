@@ -217,6 +217,7 @@ struct BlockView: View {
             } else {
                 number(current(metric, values, figures).map(metric.text) ?? "–", metric)
                 caption(goalLine(metric, figures.target(metric, on: figures.now)))
+                missingNote(metric)
             }
         }
         .accessibilityElement(children: .combine)
@@ -231,7 +232,8 @@ struct BlockView: View {
         case .left: if let metric = part.metric { left(metric) }
         case .photos: photos
         case .goal: GoalBand(goal: figures.snapshot.goal(on: figures.now, calendar: figures.calendar).map { Macros(values: $0.values) },
-                             eaten: figures.food(on: figures.now) ?? Macros(), compact: compact, energyOnly: compact && block.size == 1)
+                             eaten: figures.food(on: figures.now) ?? Macros(), uncounted: figures.noted ? 0 : figures.uncounted(on: figures.now),
+                             compact: compact, energyOnly: compact && block.size == 1)
         case .note:
             VStack(alignment: .leading, spacing: 4) {
                 if let by = block.by { caption("From \(by)") }
@@ -257,6 +259,7 @@ struct BlockView: View {
             } else {
                 caption("No goal set")
             }
+            missingNote(metric)
         }
     }
 
@@ -273,8 +276,13 @@ struct BlockView: View {
             } else {
                 caption("No goal set")
             }
+            missingNote(metric)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func missingNote(_ metric: Metric) -> some View {
+        if metric == .protein || metric == .kcal { UncountedNote(count: figures.uncounted(on: figures.now)) }
     }
 
     @ViewBuilder private var photos: some View {
@@ -330,10 +338,24 @@ private struct Meter: View {
     }
 }
 
+/// The warning beside a total that leaves foods out; nothing when it leaves none.
+struct UncountedNote: View {
+    let count: Int
+
+    var body: some View {
+        if count > 0 {
+            Label { Text(uncountedNote(count)) } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }.font(.caption)
+        }
+    }
+}
+
 /// Eaten and left of the day, for energy and each macro.
 struct GoalBand: View {
     let goal: Macros?
     let eaten: Macros
+    var uncounted = 0
     /// Without the title and the eaten-of line, to fit a widget.
     var compact = false
     /// A small widget has room for energy alone.
@@ -342,6 +364,7 @@ struct GoalBand: View {
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 12) {
             if !compact { Text("Your goal").font(.subheadline) }
+            UncountedNote(count: uncounted)
             if let goal {
                 Meter(part: .kcal, eaten: eaten.kcal, goal: goal.kcal, compact: compact)
                 // Side by side only while each column fits its words on one line.

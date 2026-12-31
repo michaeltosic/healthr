@@ -83,6 +83,11 @@ extension Snapshot {
 }
 
 extension Snapshot {
+    /// The meals of a plate's day other than the plate itself, which `plateDay` finds the same way.
+    func meals(beside id: UUID?, at time: Date, calendar: Calendar = .current) -> [Entry] {
+        meals(on: entries.first { $0.id == id }?.time ?? time, calendar: calendar).filter { $0.id != id }
+    }
+
     /// What the meal card compares a plate with. `time` is when it was eaten; `id` is the diary entry the plate
     /// is, or will replace, so that it is not counted twice. A day that is over has no "after" to show.
     func plateDay(_ plate: Macros, at time: Date, replacing id: UUID? = nil, logged: Bool,

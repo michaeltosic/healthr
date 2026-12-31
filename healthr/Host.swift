@@ -677,8 +677,12 @@ final class HostChat {
         if let snapshot = meals.store?.snapshot, let goal = snapshot.goal(on: now) {
             let goal = Macros(values: goal.values)
             let left = goal - snapshot.eaten(on: now)
-            lines.append("Goal a day: \(goal.kcal) kcal, \(goal.split). Left today: \(left.kcal) kcal, \(left.split).")
+            let missing = snapshot.meals(on: now).uncounted
+            lines.append("Goal a day: \(goal.kcal) kcal, \(goal.split). Left today: \(left.kcal) kcal, \(left.split)"
+                + (missing == 0 ? "." : ", less what was eaten of \(uncountedNote(missing)) today."))
         }
+        lines.append("A meal with foods not counted holds more than its numbers. Never call it, or its day, light or "
+            + "short of protein: ask what those foods are first.")
         lines.append("Meals of the last 14 days, newest first:")
         lines += shown.enumerated().map { index, entry in
             let numbers = Macros(values: entry.values)
@@ -686,6 +690,10 @@ final class HostChat {
             let share = entry.meal?.last?.plate.share ?? 1
             return "\(index + 1). \(format.string(from: entry.time)): \(foods)"
                 + (share == 1 ? "" : " (eaten \(Plate.shareText(share)))") + " | \(numbers.kcal) kcal, \(numbers.split)"
+                + (entry.meal?.last.map { version in
+                    let missing = version.plate.uncounted.map { version.plate.items[$0].name }
+                    return missing.isEmpty ? "" : " | \(uncountedNote(missing.count)): \(missing.joined(separator: ", "))"
+                } ?? "")
         }
         if shown.isEmpty { lines.append("None.") }
         if let card = talk.card {

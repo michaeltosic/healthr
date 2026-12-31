@@ -15,6 +15,7 @@ struct MealRow: View {
             }
             Text("\(meal.time.formatted(date: .omitted, time: .shortened)) · \(numbers.split)")
                 .font(.caption).foregroundStyle(.secondary)
+            UncountedNote(count: meal.uncounted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -28,10 +29,16 @@ struct PlateLines: View {
     let goal: Macros?
     let eaten: Macros
     let logged: Bool
+    /// Foods the plate and its day leave out, and the way to them.
+    let uncounted: Int
+    let showUncounted: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(logged ? "This meal and its day" : "This plate and today").font(.subheadline)
+            if uncounted > 0 {
+                Button(action: showUncounted) { UncountedNote(count: uncounted).frame(minHeight: 44) }.buttonStyle(.plain)
+            }
             ForEach(Macro.allCases, id: \.self) { part in
                 let name = Text("\(part.title) \(part.text(plate[part]))")
                 let day = Text(remaining(part)).foregroundStyle(.secondary)
@@ -63,6 +70,7 @@ struct GoalCard: View {
     let showNumber: (Metric, String, String?) -> Void
     let undo: () -> Void
     let logAsFood: (String) -> Void
+    let showUncounted: (UUID) -> Void
     @AppStorage(Reminders.switchKey) private var remind = false
 
     private var current: Macros? { goal.map { Macros(values: $0.values) } }
@@ -90,6 +98,12 @@ struct GoalCard: View {
                     Spacer()
                     Text(part.left(current[part] - eaten[part])).monospacedDigit()
                 }.accessibilityElement(children: .combine)
+            }
+            if let meal = figures.snapshot.meals(on: figures.now, calendar: figures.calendar).first(where: { $0.uncounted > 0 }),
+               figures.uncounted(on: figures.now) > 0 {
+                Button { showUncounted(meal.id) } label: {
+                    UncountedNote(count: figures.uncounted(on: figures.now)).frame(minHeight: 44)
+                }.buttonStyle(.plain)
             }
         } else {
             Text("No goal yet. Say one, such as “1,900 kcal”, or start with the steppers.")

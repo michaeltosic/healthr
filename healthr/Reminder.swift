@@ -51,6 +51,8 @@ extension Snapshot {
                     body += " Your usual \(fit.plate.title) fits."
                 }
             }
+            let missing = meals(on: day, calendar: calendar).uncounted
+            if missing > 0 { body += " \(uncountedNote(missing)) today." }
             let date = calendar.dateComponents([.year, .month, .day], from: day)
             for time in open {
                 let meal = time < 11 * 60 ? "breakfast" : time < 15 * 60 ? "lunch" : time < 17 * 60 + 30 ? "snack" : "dinner"

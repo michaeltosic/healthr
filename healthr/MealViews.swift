@@ -62,6 +62,14 @@ final class MealSession {
         AccessibilityNotification.Announcement("Undone.").post()
     }
 
+    /// Counts the taps on a note about foods not counted, each of which brings the first such row into view.
+    private(set) var leads = 0
+
+    func showUncounted() {
+        selected = plate?.uncounted.first
+        leads += 1
+    }
+
     func open(_ next: Target) {
         save()
         target = next
@@ -294,7 +302,8 @@ struct MealCard: View {
             Text("kcal").font(.caption)
         }.dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(Int(values["kcal"] ?? 0)) kilocalories")
+            .accessibilityLabel("\(Int(values["kcal"] ?? 0)) kilocalories"
+                + (plate?.uncounted.isEmpty == false ? ", \(uncountedNote(plate?.uncounted.count ?? 0))" : ""))
         Group {
             if let url = photo {
                 Color.clear
@@ -324,6 +333,13 @@ struct MealCard: View {
         }
         .onChange(of: values, initial: true) { _, next in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.8)) { shown = next }
+        }
+        // Between the number and the macros, so that it stands beside both.
+        if let missing = plate?.uncounted.count, missing > 0 {
+            Button(action: session.showUncounted) {
+                UncountedNote(count: missing).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint("Shows the first of them")
         }
         if plate != nil {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 20))
@@ -373,8 +389,17 @@ struct MealCard: View {
         let numbers = Macros(values: plate.values)
         let entry = session.entry
         if let snapshot = meals.store?.snapshot, let time = entry?.time ?? session.reading?.eaten {
-            let day = snapshot.plateDay(numbers, at: time, replacing: entry?.id ?? session.reading?.replaces, logged: entry != nil)
-            PlateLines(plate: numbers, goal: day.goal, eaten: day.eaten, logged: day.logged)
+            let id = entry?.id ?? session.reading?.replaces
+            let day = snapshot.plateDay(numbers, at: time, replacing: id, logged: entry != nil)
+            let others = snapshot.meals(beside: id, at: time)
+            PlateLines(plate: numbers, goal: day.goal, eaten: day.eaten, logged: day.logged,
+                       uncounted: plate.uncounted.count + others.uncounted) {
+                // This plate's rows first; else the meal of that day which has them.
+                if plate.uncounted.isEmpty, let other = others.first(where: { $0.uncounted > 0 }) {
+                    session.open(.logged(other.id))
+                }
+                session.showUncounted()
+            }
         }
     }
 
@@ -407,7 +432,7 @@ struct MealCard: View {
                     }
                 }.frame(height: 3).accessibilityHidden(true)
                 if session.selected == index { details(index, item) }
-            }
+            }.id("food-\(index)")
         }
     }
 
@@ -678,11 +703,19 @@ struct DiaryList: View {
         if entries.isEmpty { Text("No meals yet.").foregroundStyle(.secondary) }
         ForEach(days.keys.sorted(by: >), id: \.self) { day in
             let meals = days[day] ?? []
-            VStack(alignment: .leading, spacing: 2) {
-                Text(day, format: .dateTime.weekday(.wide).day().month()).font(.headline)
-                Text("\(total("kcal", meals)) kcal · \(total("protein", meals)) g protein · \(total("carbs", meals)) g carbs · \(total("fat", meals)) g fat")
-                    .font(.caption).foregroundStyle(.secondary)
-            }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(day, format: .dateTime.weekday(.wide).day().month()).font(.headline)
+                    Text("\(total("kcal", meals)) kcal · \(total("protein", meals)) g protein · \(total("carbs", meals)) g carbs · \(total("fat", meals)) g fat")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                if let first = meals.first(where: { $0.uncounted > 0 }) {
+                    Button { open(first.id) } label: {
+                        UncountedNote(count: meals.uncounted).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
             ForEach(meals) { entry in row(entry) }
         }
         if !entries.isEmpty { Text(FoodCredit.table).font(.caption2).foregroundStyle(.secondary) }
@@ -700,6 +733,7 @@ struct DiaryList: View {
                 VStack(alignment: .leading) {
                     Text(entry.meal?.last?.plate.title ?? entry.words).lineLimit(2).multilineTextAlignment(.leading)
                     Text(entry.time, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
+                    UncountedNote(count: entry.uncounted)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Text("\(Int(entry.values["kcal"] ?? 0)) kcal").font(.callout).monospacedDigit()
             }.frame(minHeight: 44).contentShape(Rectangle())
