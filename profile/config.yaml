@@ -1,0 +1,37 @@
+# The healthr host. No model is set here: `hermes -p <name> model` adds yours, and updates keep this file.
+platform_toolsets:
+  # Skills are the only built-in tools: no terminal, files, browser, web, memory or scheduling.
+  api_server: [skills]
+  cli: [skills]
+  cron: []
+agent:
+  # The lists above do not cover every kind of turn or a tool that a plugin brings; this one does.
+  disabled_toolsets: [a2a, bot_room, browser, catalog, clarify, code_execution, computer_use, connections,
+    context_engine, cronjob, delegation, desktop_ui, discord, discord_admin, file, image_gen, kanban,
+    memory, messaging, mobile_device, onboarding, project, session_search, spotify, terminal, todo, tts,
+    video, video_gen, vision, web, x_search]
+plugins:
+  # Hermes installs this by itself; it brings tools that reach a paired phone.
+  disabled: [hermes-mobile-app-connector]
+skills:
+  # A skill the model writes waits for your yes.
+  write_approval: true
+  creation_nudge_interval: 0
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+auxiliary:
+  # Its turn after each answer would be a second bill on a paid model.
+  background_review:
+    enabled: false
+# Without these, a reply naming MEDIA:/some/picture.png is answered with that file's contents.
+gateway:
+  strict: true
+  trust_recent_files: false
+# The app's tools, for those who run a home store. Off until you switch it on.
+mcp_servers:
+  healthr:
+    url: "${HEALTHR_STORE_URL}/mcp"
+    headers:
+      Authorization: "Bearer ${HEALTHR_AGENT_KEY}"
+    enabled: false

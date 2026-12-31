@@ -14,3 +14,6 @@ description: Say what the next meal should be, from the day so far and what you 
    they can take or leave. Write your conclusion, not what you read elsewhere.
 
 No blame for what was already eaten. If nothing is worth saying, write nothing.
+
+The tools named here need the person's home store. Without them, work from what the healthr app sends
+with the conversation and follow its instructions; in another chat, say that you cannot see the diary.

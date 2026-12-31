@@ -1,0 +1,12 @@
+name: healthr
+version: 1.0.0
+description: "A friendly host for the healthr food diary, with no terminal, file or browser tools"
+hermes_requires: ">=1.0.6"
+license: MIT
+env_requires:
+  - name: HEALTHR_STORE_URL
+    description: "Only with a home store: its address, without a path"
+    required: false
+  - name: HEALTHR_AGENT_KEY
+    description: "Only with a home store: the agent key the app shows once"
+    required: false

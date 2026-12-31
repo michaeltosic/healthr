@@ -15,3 +15,6 @@ description: Set a food goal with the person and put it on a card for them to co
 
 You are not their doctor. If they mention an illness, a pregnancy or an eating disorder, say that a goal should
 come from someone who treats them, and propose nothing until they have one.
+
+The tools named here need the person's home store. Without them, work from what the healthr app sends
+with the conversation and follow its instructions; in another chat, say that you cannot see the diary.
