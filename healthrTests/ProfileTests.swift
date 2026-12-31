@@ -265,6 +265,19 @@ final class ProfileTests: XCTestCase {
         }
     }
 
+    /// Intent: the task "Tidy Chats and Profile": the list names a copy by the person's words, not the app's mark.
+    /// The previews are Hermes 1.0.8's, which has spaces for line breaks and stops after 60 characters.
+    func testAnUntitledCopyIsListedByItsWords() {
+        for (preview, name) in [
+            ("And dinner?  --- healthr: earlier chat, copied here --- Me: ...", "And dinner?"),
+            ("What could I have for dinner tonight instead of it?  --- hea...", "What could I have for dinner tonight instead of it?"),
+            ("And what could I cook for dinner tonight and tomorrow with w...", "And what could I cook for dinner tonight and tomorrow with w..."),
+        ] {
+            let chat = HermesChat(id: "healthr-chat-1", root: "healthr-chat-1", source: "api_server", title: "", preview: preview)
+            XCTAssertEqual(chat.name, name)
+        }
+    }
+
     func testThePickedModelAnswersAndMealsAreReadWithTheDefault() async throws {
         let host = Recorded()
         let meals = connected(host)
