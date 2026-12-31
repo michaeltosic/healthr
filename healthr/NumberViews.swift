@@ -64,13 +64,7 @@ struct NumberCard: View {
             Text(note)
         } else if face == "today" {
             today(values)
-            let meals = figures.snapshot.meals(on: figures.now, calendar: figures.calendar)
-            if metric == .protein || metric == .kcal, figures.uncounted(on: figures.now) > 0,
-               let meal = meals.first(where: { $0.uncounted > 0 }) {
-                Button { open(meal.id) } label: {
-                    UncountedNote(count: figures.uncounted(on: figures.now)).frame(minHeight: 44)
-                }.buttonStyle(.plain)
-            }
+            uncountedButton([figures.now])
         } else {
             if !(face == "pareto" && metric == .weight) {
                 Picker("Days", selection: $days) {
@@ -120,6 +114,15 @@ struct NumberCard: View {
         }
     }
 
+    /// The note beside a food number of these days, which opens the first meal it speaks of.
+    @ViewBuilder private func uncountedButton(_ dates: [Date]) -> some View {
+        let missing = dates.reduce(0) { $0 + figures.uncounted(on: $1) }
+        if metric == .protein || metric == .kcal, missing > 0,
+           let meal = dates.flatMap({ figures.snapshot.meals(on: $0, calendar: figures.calendar) }).first(where: { $0.uncounted > 0 }) {
+            Button { open(meal.id) } label: { UncountedNote(count: missing).frame(minHeight: 44) }.buttonStyle(.plain)
+        }
+    }
+
     private func distance(_ gap: Double) -> String {
         switch metric {
         case .sleep: return "\(Int((gap * 60).rounded())) min short."
@@ -138,6 +141,9 @@ struct NumberCard: View {
             let point = found.points.first { $0.day == read }
             big(point.map { $0.value.map(metric.text) ?? "–" } ?? found.average.map(metric.text) ?? "–")
             Text(point.map { dayText($0.day) } ?? "on average").foregroundStyle(.secondary)
+            // The day read, or each day the average is taken from.
+            uncountedButton(fullDays(days, before: figures.now, calendar: figures.calendar)
+                .filter { point == nil || dayKey($0, calendar: figures.calendar) == point?.day })
             if found.judged > 0 {
                 Text("On target on \(found.onTarget) of \(found.judged) \(metric.nights ? "nights" : "days").")
             }
