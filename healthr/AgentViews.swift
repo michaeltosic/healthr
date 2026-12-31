@@ -6,6 +6,7 @@ struct AgentCard: View {
     let accent: Color
     @State private var words = ""
     @State private var textHeight: CGFloat = 0
+    private static let textLimit: CGFloat = 240
 
     var body: some View {
         if let card = meals.store?.snapshot.agentCard {
@@ -22,8 +23,12 @@ struct AgentCard: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicatorsFlash(onAppear: true)
-                .frame(height: min(textHeight, 240))
+                .frame(height: min(textHeight, Self.textLimit))
                 .id(card.id)
+                // A cut can fall between two lines and look like the end, so the person is told.
+                if textHeight > Self.textLimit {
+                    Text("Scroll to read it all").font(.caption).foregroundStyle(.secondary)
+                }
                 if card.question == nil {
                     button("Got it", card, filled: true)
                 } else if let choices = card.choices {
