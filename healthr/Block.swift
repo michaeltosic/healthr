@@ -134,3 +134,9 @@ extension Block {
         return block
     }
 }
+
+/// On how many lines the labels under a chart's bars take turns, so that every label is whole and none touches the next.
+func labelLines(_ count: Int, widest: Double, in width: Double) -> Int {
+    guard width > 0 else { return 1 }
+    return max(1, Int(((widest + 2) * Double(count) / width).rounded(.up)))
+}

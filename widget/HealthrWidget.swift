@@ -87,7 +87,7 @@ struct BlockWidgetView: View {
                     if figures.demo { Text("Demo").font(.caption2).foregroundStyle(.secondary) }
                     Spacer()
                     if block.grab == true {
-                        Button(intent: GrabIntent()) { Text("Grab").font(.caption.weight(.semibold)).foregroundStyle(.black) }
+                        Button(intent: GrabIntent()) { Text("Grab").font(.caption.weight(.semibold)).foregroundStyle(.black).fixedSize() }
                             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                             .tint(Color(red: 1, green: 0.66, blue: 0.25))
                     }
