@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import Charts
 
@@ -354,6 +355,47 @@ struct BlockView: View {
     private func number(_ text: String, _ metric: Metric) -> some View {
         Text(text).font(.system(size: numberSize, weight: .light))
             .foregroundStyle(metric.color).lineLimit(1).minimumScaleFactor(0.5)
+    }
+}
+
+private extension Block {
+    func showing(_ count: Int) -> Block {
+        var block = self
+        block.parts = Array(parts.prefix(count))
+        return block
+    }
+}
+
+/// A block as its placed widget draws it, and as the app previews it.
+struct WidgetBlockView: View {
+    let block: Block
+    let figures: Figures
+    /// In the preview, Grab is shown but cannot be pressed.
+    var preview = false
+
+    var body: some View {
+        let shown = block.asWidget
+        VStack(alignment: .leading, spacing: 4) {
+            // As many parts as the widget's size holds, from the first.
+            ViewThatFits(in: .vertical) {
+                ForEach(Array(stride(from: max(shown.parts.count, 1), through: 1, by: -1)), id: \.self) { count in
+                    BlockView(block: shown.showing(count), figures: figures, compact: true)
+                }
+            }
+            if figures.demo || block.grab == true {
+                HStack {
+                    if figures.demo { Text("Demo").font(.caption2).foregroundStyle(.secondary) }
+                    Spacer()
+                    if block.grab == true {
+                        Button(intent: GrabIntent()) { Text("Grab").font(.caption.weight(.semibold)).foregroundStyle(.black).fixedSize() }
+                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            .tint(Color(red: 1, green: 0.66, blue: 0.25))
+                            .allowsHitTesting(!preview).accessibilityHidden(preview)
+                    }
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 
