@@ -353,19 +353,10 @@ struct WidgetSection: View {
                 }
             }
             Toggle("Button that opens Grab", isOn: Binding(get: { block.grab == true }, set: { on in change { $0.grab = on ? true : nil } }))
-            BlockView(block: block.asWidget, figures: figures, compact: true)
+            WidgetBlockView(block: block, figures: figures, preview: true)
                 .padding()
                 .frame(width: block.size == 2 ? 338 : 158, height: 158)
-                .overlay(alignment: .bottomTrailing) {
-                    if block.grab == true {
-                        Text("Grab").font(.caption.weight(.semibold)).foregroundStyle(.black)
-                            .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(Color(red: 1, green: 0.66, blue: 0.25), in: Capsule()).padding(14)
-                            .accessibilityHidden(true)
-                    }
-                }
                 .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 26))
-                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel("The widget, \(block.asWidget.title)")
             Text("To place it: touch and hold the Home Screen, tap Edit, then Add Widget, and choose healthr in the size you want. Then touch and hold the widget, tap Edit Widget and pick “\(block.title)”.")

@@ -45,14 +45,6 @@ struct Provider: AppIntentTimelineProvider {
     }
 }
 
-private extension Block {
-    func showing(_ count: Int) -> Block {
-        var block = self
-        block.parts = Array(parts.prefix(count))
-        return block
-    }
-}
-
 struct BlockWidgetView: View {
     let entry: BlockEntry
     @Environment(\.widgetFamily) private var family
@@ -71,30 +63,10 @@ struct BlockWidgetView: View {
     }
 
     private func drawn(_ block: Block, _ figures: Figures) -> some View {
-        var shown = block.asWidget
+        var shown = block
         // The widget's own size decides the layout.
         shown.size = family == .systemSmall ? 1 : 2
-        let footer = figures.demo || block.grab == true
-        return VStack(alignment: .leading, spacing: 4) {
-            // As many parts as the widget's size holds, from the first.
-            ViewThatFits(in: .vertical) {
-                ForEach(Array(stride(from: max(shown.parts.count, 1), through: 1, by: -1)), id: \.self) { count in
-                    BlockView(block: shown.showing(count), figures: figures, compact: true)
-                }
-            }
-            if footer {
-                HStack {
-                    if figures.demo { Text("Demo").font(.caption2).foregroundStyle(.secondary) }
-                    Spacer()
-                    if block.grab == true {
-                        Button(intent: GrabIntent()) { Text("Grab").font(.caption.weight(.semibold)).foregroundStyle(.black).fixedSize() }
-                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                            .tint(Color(red: 1, green: 0.66, blue: 0.25))
-                    }
-                }
-            }
-        }
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .widgetURL(URL(string: "healthr://block/\(block.id.uuidString)"))
+        return WidgetBlockView(block: shown, figures: figures)
+            .widgetURL(URL(string: "healthr://block/\(block.id.uuidString)"))
     }
 }
